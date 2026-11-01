@@ -14,16 +14,24 @@
 项目使用 Apple 系统框架、SQLite，以及仓库内的 `Packages/KokoroRuntime` Swift 包；无需 npm 或 CocoaPods。Swift 包链接固定版本的 sherpa-onnx / ONNX Runtime iOS 二进制。项目已包含 Xcode 工程，新增 Swift 文件会由同步目录自动纳入工程。如需重建工程配置，可运行 `python3 scripts/generate_project.py`。
 
 ```sh
+(
+set -e
+senlearn_tmp=$(mktemp -d "${TMPDIR:-/tmp}/SenLearn-check.XXXXXX")
+trap 'rm -rf "$senlearn_tmp"' EXIT
+
 xcodebuild -project SenLearn.xcodeproj -scheme SenLearn \
   -destination 'generic/platform=iOS Simulator' \
-  -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO build
+  -derivedDataPath "$senlearn_tmp/DerivedData" CODE_SIGNING_ALLOWED=NO build
 
 # 先用 xcrun simctl list devices available 查找本机模拟器名称
 xcodebuild -project SenLearn.xcodeproj -scheme SenLearn \
   -destination 'platform=iOS Simulator,name=iPad Pro 13-inch (M5)' \
-  -derivedDataPath build/DerivedData -parallel-testing-enabled NO \
+  -derivedDataPath "$senlearn_tmp/DerivedData" -parallel-testing-enabled NO \
   CODE_SIGNING_ALLOWED=NO test
+)
 ```
+
+上述命令在子 shell 中复用同一个临时构建目录，退出时自动清理。一次性日志、截图和调试音频也应放入临时目录，用完即删；项目文件管理约定见 [AGENTS.md](AGENTS.md)。
 
 ## 当前可用
 
