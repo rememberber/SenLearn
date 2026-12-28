@@ -1,15 +1,32 @@
 # SenLearn · 森学
 
-面向儿童学习与家长陪伴的本地 iOS / iPadOS 点读应用。当前版本是可运行的首个开发里程碑：真实材料导入、OCR 词框、Kokoro 离线中英文点读和本地书架。
+![森学品牌与图标](docs/brand/brand-preview.png)
+
+面向儿童学习与家长陪伴的本地 iOS / iPadOS 点读应用。把手中的 PDF、照片和教材变成可以点词、听句子、校对和重复练习的阅读材料。原页始终是阅读主体。
+
+**开发状态：0.1.0（构建 1）开发里程碑，尚未发布正式安装包。** 当前通过 Xcode 从源码运行；正式分发与设备兼容性仍待验收。以下功能以当前公开开发版本的实现为准。
+
+[运行](#运行) · [当前可用](#当前可用) · [数据与隐私](#数据与隐私) · [当前边界](#当前边界) · [设计与实现依据](#设计与实现依据)
 
 ## 运行
 
-首次获取仓库后，先运行一次 `python3 scripts/prepare_kokoro.py`。脚本下载并校验固定版本的 iOS 运行库与模型；约 196 MB 压缩下载，模型展开约 206 MB。大文件由 `.gitignore` 排除，版本、来源和 SHA-256 保存在 `Models/kokoro.lock.json`。当前开发机已准备好，可直接运行。
+准备安装 Xcode、Python 3（用于准备模型）和 Git 的 Mac。已在 Apple Silicon Mac / Xcode 27 及 iOS / iPadOS 27 模拟器验证；最低部署版本为 iOS / iPadOS 17，旧系统与不同设备仍需实测。
 
-1. 使用 Xcode 16 或更新版本打开 `SenLearn.xcodeproj`。
+首次获取仓库后，在项目根目录运行：
+
+```sh
+git clone https://github.com/rememberber/SenLearn.git
+cd SenLearn
+python3 scripts/prepare_kokoro.py
+open SenLearn.xcodeproj
+```
+
+准备脚本需要构建机联网，下载并校验固定版本的 iOS 运行库与模型；约 196 MB 压缩下载，模型展开约 206 MB、运行库约 194 MB，另需 Xcode 构建空间。大文件由 `.gitignore` 排除，版本、来源和 SHA-256 保存在 `Models/kokoro.lock.json`。模型随应用安装，运行时不需要另行下载。
+
+1. 使用上述已验证的 Xcode 环境打开 `SenLearn.xcodeproj`；其他 Xcode 版本的兼容性以实际构建为准。
 2. 选择 `SenLearn` scheme 和 iPad / iPhone 模拟器，运行。最低部署版本为 iOS / iPadOS 17。
 3. 空书架选择「试读示例」，应用会生成两页原创示例 PDF，经过与用户材料相同的导入、识别流程，再点击文字试听。
-4. 真机运行时，在 Signing & Capabilities 中选择自己的 Team，必要时改为唯一的 Bundle Identifier。仓库不包含个人签名配置。
+4. 真机运行时，在 Signing & Capabilities 中选择自己的 Team，必要时改为唯一的 Bundle Identifier。使用自己的签名配置；模拟器构建可以禁用签名。
 
 项目使用 Apple 系统框架、SQLite，以及仓库内的 `Packages/KokoroRuntime` Swift 包；无需 npm 或 CocoaPods。Swift 包链接固定版本的 sherpa-onnx / ONNX Runtime iOS 二进制。项目已包含 Xcode 工程，新增 Swift 文件会由同步目录自动纳入工程。如需重建工程配置，可运行 `python3 scripts/generate_project.py`。
 
@@ -44,11 +61,18 @@ xcodebuild -project SenLearn.xcodeproj -scheme SenLearn \
 - 声音：默认童趣女声，设置可选自然女声、清亮女声并分别试听中文和英文，语速独立控制；可查看合成等待时间，并显式切换系统声音作对比。重听缓存有 12 MB 上限，长文字分段合成，停止、换声音、翻页、后台和音频中断会取消旧请求。
 - 外观：森间书桌、清透原生、探索乐园、月光共读；主题持久化，切换不重置页码、选词或语速。家长页目录、减少动态效果独立保存。
 
+## 数据与隐私
+
+- 导入的 PDF、处理后的图片、书架数据库、OCR 结果、校对和阅读位置存放在设备应用沙盒的 Application Support 目录；阅读设置保存在本机。当前没有服务器账户、跨设备自动同步或应用内完整备份恢复功能。
+- OCR 使用 Apple Vision，默认 Kokoro 在端侧合成中英文音频；该处理流程不上传教材文字或原页。系统语音为用户主动选择的对比选项，行为和可用声音取决于设备。
+- 删除书籍会移除应用管理的书籍副本，不改写外部原始文件；卸载应用可能丢失本地资料，请另外保留原教材。系统级设备备份由 iOS 设置决定，不等同于应用提供的同步或恢复。
+- 首次试用建议使用内置原创示例，真机相机扫描、儿童教材和真实声音质量应分别验收。
+
 ## 当前边界
 
 - 默认 Kokoro 使用打包的 int8 中英文模型，缺少资源时明确提示，不自动切回系统声音或云端。新安装飞行模式与发音质量仍需听读验收；Qwen3-TTS 和声音复刻未集成。选择系统声音时，可用声音仍由设备系统配置决定。
 - 连续拍摄需要支持系统文档扫描的真机；模拟器关闭这一入口。相机权限、发音质量、音频中断和真实教材表现仍需设备测试。
-- 一次导入最多 100 页 PDF、30 张照片、合计 100 MB。工作图像长边最多 2000 像素；PDF 原文件另存于本机，外部原文件不会修改。大 PDF 的导入目前需等全部页面生成工作图像后进入阅读，OCR 则逐页按需执行。
+- 一次导入最多 100 页 PDF、30 张照片、合计 100 MiB。工作图像长边最多 2000 像素；PDF 原文件另存于本机，外部原文件不会修改。大 PDF 的导入目前需等全部页面生成工作图像后进入阅读，OCR 则逐页按需执行。
 - 不支持加密 PDF。照片的手动裁切、选区重识别、校对后的词框重新映射、后台 OCR 队列尚未完成。
 - 当前按横向排版从上到下、同行从左到右读取；复杂多栏、竖排、手写教材需要后续专项处理。
 - 标注、词典释义、总结、动画生成、声音复刻等后续能力未提供入口。
@@ -63,6 +87,12 @@ xcodebuild -project SenLearn.xcodeproj -scheme SenLearn \
 - [工程决策与后续验收](docs/Development.md)
 - [Kokoro 接入与验证](docs/Kokoro.md)
 
+已记录的测试及验收日期见 [工程决策与后续验收](docs/Development.md) 和 [Kokoro 接入与验证](docs/Kokoro.md)；这些历史结果不代表所有真实教材、最低系统或首次离线安装均已验收。
+
 `SenLearnTests` 覆盖 SQLite 重启恢复、追加顺序、事务失败回滚、损坏数据保护、真实 Vision OCR、图像方向、PDF 渲染和句子分割；`SenLearnUITests` 覆盖示例导入、点词、翻页、主题切换与重启恢复。测试生成的数据库和截图独立于用户资料。
 
 `.gitignore` 已排除 `.idea/`、Xcode 用户状态、构建与测试产物、环境配置和签名文件；保留共享工程、源码和设计资料。
+
+## 开源组件与分发
+
+模型与运行库的来源、固定版本及完整许可见 [Kokoro 接入与验证 · 来源与许可](docs/Kokoro.md#来源与许可)。应用包含 sherpa-onnx、ONNX Runtime、Kokoro 及静态链接的 eSpeak NG（GPLv3 或更新版本）等组件，不能把整套依赖概括为 Apache 2.0。项目自身许可证及包含这些组件的正式分发方案尚未确定；公开安装包发布前需确认，不在 README 中代替许可证或授权声明。
