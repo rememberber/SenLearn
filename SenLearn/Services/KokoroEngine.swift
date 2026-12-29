@@ -41,7 +41,13 @@ actor KokoroEngine {
             }
             if session == nil { session = try KokoroSession(directory: directory) }
             try Task.checkCancellation()
-            let original = try session!.generate(text: text, speaker: speaker, speed: Float(speed), cancellation: cancellation)
+            // Give isolated English words an explicit sentence boundary. Short
+            // prompts such as "seed" can otherwise produce an empty waveform.
+            let isolatedEnglishWord = text.unicodeScalars.allSatisfy {
+                (65...90).contains($0.value) || (97...122).contains($0.value) || $0 == "'" || $0 == "-"
+            }
+            let inferenceText = isolatedEnglishWord ? text + "." : text
+            let original = try session!.generate(text: inferenceText, speaker: speaker, speed: Float(speed), cancellation: cancellation)
             let adjusted = try SpeechPitchProcessor.process(original.samples, sampleRate: original.sampleRate,
                                                            style: style, isCancelled: { cancellation.isCancelled })
             let audio = KokoroAudio(samples: adjusted, sampleRate: original.sampleRate)

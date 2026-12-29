@@ -5,6 +5,26 @@ import XCTest
 @testable import SenLearn
 
 final class KokoroEngineTests: XCTestCase {
+    func testHuntWordsProduceAudio() async throws {
+        let engine = KokoroEngine()
+        for text in ["Forest", "Friends", "forest", "friends", "seed", "tree", "squirrel"] {
+            do {
+                let chunks = KokoroEngine.chunks(for:text)
+                XCTAssertEqual(chunks,[text])
+                for chunk in chunks {
+                    let result = try await engine.synthesize(text:chunk,speed:0.8)
+                    print("HUNT_AUDIO \(text) duration=\(result.audio.duration)")
+                    XCTAssertGreaterThan(result.audio.duration,0.1,text)
+                }
+            } catch { XCTFail("HUNT_AUDIO \(text): \(error)") }
+        }
+        // Different rates bypass the cache and exercise the short prompt repeatedly.
+        for rate in [0.5, 0.7, 1.0, 1.2] {
+            let result = try await engine.synthesize(text:"seed",speed:rate)
+            XCTAssertGreaterThan(result.audio.duration,0.1)
+        }
+    }
+
     func testBundledModelProducesChineseEnglishAndMixedAudioWithCache() async throws {
         XCTAssertTrue(KokoroEngine.isBundled, "Model and pronunciation resources must be bundled, not downloaded by the app.")
         let engine = KokoroEngine()

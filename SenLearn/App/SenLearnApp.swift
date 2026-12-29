@@ -14,7 +14,7 @@ struct SenLearnApp: App {
                 .appendingPathComponent("SenLearnUITests", isDirectory: true)
             if ProcessInfo.processInfo.arguments.contains("--reset-library"), let directory {
                 try? FileManager.default.removeItem(at: directory)
-                for key in ["lastOpenedBookID", "appearance.theme", "appearance.reduceMotion", "appearance.parentPanel", "speech.engine", "speech.rate"] {
+                for key in ["lastOpenedBookID", "appearance.theme", "appearance.reduceMotion", "appearance.parentPanel", "speech.engine", "speech.rate", "learning.readingStickers.v1"] {
                     UserDefaults.standard.removeObject(forKey: key)
                 }
             }

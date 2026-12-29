@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>森学 · 听音寻宝</title><link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+    <symbol id="sound" viewBox="0 0 24 24"><path d="M11 4 5 9H2v6h3l6 5Z"/><path d="M15 8c3 2 3 6 0 8m3-11c5 4 5 10 0 14"/></symbol>
+    <symbol id="leaf" viewBox="0 0 24 24"><path d="M20 3C8 2 3 7 5 14c3 8 15 5 15-11Z"/><path d="m3 22 12-13"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="repeat" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 8M4 4v6h6"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+    <symbol id="spark" viewBox="0 0 24 24"><path d="m12 2 3 7 7 3-7 3-3 7-3-7-7-3 7-3Z"/></symbol>
+  </defs></svg>
+  <div class="app" id="app">
+    <header class="topbar">
+      <a class="brand" href="../prototype/" aria-label="森学点读原型"><img src="../../brand/svg/senlearn-mark-small.svg" alt=""><span>森学 <small>SenLearn</small></span></a>
+      <span class="divider"></span><button class="back quiet" id="back">‹ <span>回到阅读</span></button>
+      <div class="book-name"><strong>Forest Friends</strong><span>第 1 页 · 共 2 页</span></div>
+      <button id="motion" class="quiet motion" aria-pressed="false">减少动态</button>
+      <span class="prototype-label">交互原型</span>
+    </header>
+    <main id="reading">
+      <section class="book" aria-label="Forest Friends 书页">
+        <div class="paper-heading"><span>FOREST FRIENDS</span><span class="chapter">01 / IN THE WOODS</span></div>
+        <img class="illustration" src="../assets/forest-lesson.png" alt="森林里，一只松鼠在树旁发现种子。">
+        <div class="book-text">
+          <p>The little <button class="word" data-word="squirrel">squirrel</button> lives in the forest.</p>
+          <p>It finds a <button class="word" data-word="seed">seed</button> under a <button class="word" data-word="tree">tree</button>.</p>
+        </div>
+        <div class="paper-foot"><span>点一点文字，听听怎么读</span><span>1</span><svg><use href="#leaf"/></svg></div>
+      </section>
+      <aside class="companion-panel">
+        <span class="eyebrow" id="eyebrow">一起探索</span>
+        <div class="companion" id="companion" aria-hidden="true"></div>
+        <div class="speech" role="status" aria-live="polite"><h1 id="message-title">书里藏着<br>小小的发现。</h1><p id="message">和小树一起，<br>找找刚刚听到的词。</p></div>
+        <div class="task-area" id="task-area"></div>
+        <p class="gentle-note" id="gentle-note">不赶时间，随时回到阅读。</p>
+        <div class="forest-note"><svg><use href="#leaf"/></svg><span>让好奇心，长出新叶子。</span></div>
+      </aside>
+    </main>
+    <section class="reward" id="reward" hidden aria-labelledby="reward-title">
+      <span class="eyebrow">一小关，大大的发现</span>
+      <div class="sticker-wrap"><i class="petal p1"></i><i class="petal p2"></i><i class="petal p3"></i><i class="petal p4"></i><div class="sticker" id="sticker"></div><span class="sticker-tag">森林初遇</span></div>
+      <h1 id="reward-title">你的阅读森林，<br>长出了一点新绿。</h1>
+      <p class="reward-subtitle">今天和 3 个词打了招呼</p>
+      <div class="collected" id="collected"></div>
+      <div class="reward-actions"><button id="return" class="primary">回到书页 <svg><use href="#arrow"/></svg></button><button id="again" class="text-button">再玩一轮</button></div>
+      <p class="reward-footnote" id="reward-note">小贴纸留在这台设备，下次还在。</p>
+    </section>
+    <footer class="dock" id="dock">
+      <div class="selected"><span id="selection-label">当前单词</span><strong id="selection">seed</strong></div>
+      <div class="audio-controls"><button class="audio-button green" id="hear-word"><svg><use href="#sound"/></svg>听单词</button><button class="audio-button blue" id="hear-sentence"><svg><use href="#sound"/></svg>听整句</button><button class="audio-button yellow" id="replay"><svg><use href="#repeat"/></svg>再听一次</button></div>
+      <button class="stop quiet" id="stop">停止</button><span class="audio-status" id="audio-status" role="status" aria-live="polite">本地示例声音 · 0.8×</span>
+    </footer>
+    <div class="prototype-footer">森学 · 趣味学习体验 <span>设计原型 / 示例材料 / 系统声音录制，非 Kokoro</span></div>
+  </div>
+  <script src="app.js"></script>
+</body></html>

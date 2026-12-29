@@ -1,0 +1,54 @@
+[
+  {
+    "id": "forest-play-reading",
+    "title": "阅读入口",
+    "caption": "书页旁的小树邀请，不打断自由点读。",
+    "output": "01-reading.png",
+    "src": "01-reading.png",
+    "href": "01-reading.png",
+    "imagePath": "/Volumes/SanDisk-SSD-128G/IdeaProjects/SenLearn/docs/ui-ux/forest-play/01-reading.png",
+    "boardId": "f6433cae-2f6f-4eda-a93a-3128c92a4c1c",
+    "routeName": "Deterministic SVG + HTML/CSS + browser export",
+    "showCaptions": true,
+    "prompt": "Single SenLearn iPad app screen, 1440×1080; reading. Preserve existing brand tree paths and forest-lesson.png. Exact Chinese and English labels composed in HTML. No generated bitmap, points, ranking or timed penalty."
+  },
+  {
+    "id": "forest-play-hunt",
+    "title": "听音寻词",
+    "caption": "听题后在原页找词，答案不提前显示。",
+    "output": "02-hunt.png",
+    "src": "02-hunt.png",
+    "href": "02-hunt.png",
+    "imagePath": "/Volumes/SanDisk-SSD-128G/IdeaProjects/SenLearn/docs/ui-ux/forest-play/02-hunt.png",
+    "boardId": "f6433cae-2f6f-4eda-a93a-3128c92a4c1c",
+    "routeName": "Deterministic SVG + HTML/CSS + browser export",
+    "showCaptions": true,
+    "prompt": "Single SenLearn iPad app screen, 1440×1080; hunt. Preserve existing brand tree paths and forest-lesson.png. Exact Chinese and English labels composed in HTML. No generated bitmap, points, ranking or timed penalty."
+  },
+  {
+    "id": "forest-play-found",
+    "title": "找到后的回应",
+    "caption": "长出一片叶子，由孩子主动继续。",
+    "output": "03-found.png",
+    "src": "03-found.png",
+    "href": "03-found.png",
+    "imagePath": "/Volumes/SanDisk-SSD-128G/IdeaProjects/SenLearn/docs/ui-ux/forest-play/03-found.png",
+    "boardId": "f6433cae-2f6f-4eda-a93a-3128c92a4c1c",
+    "routeName": "Deterministic SVG + HTML/CSS + browser export",
+    "showCaptions": true,
+    "prompt": "Single SenLearn iPad app screen, 1440×1080; found. Preserve existing brand tree paths and forest-lesson.png. Exact Chinese and English labels composed in HTML. No generated bitmap, points, ranking or timed penalty."
+  },
+  {
+    "id": "forest-play-reward",
+    "title": "森林初遇贴纸",
+    "caption": "三个发现，一张贴纸；回到书页是主操作。",
+    "output": "04-reward.png",
+    "src": "04-reward.png",
+    "href": "04-reward.png",
+    "imagePath": "/Volumes/SanDisk-SSD-128G/IdeaProjects/SenLearn/docs/ui-ux/forest-play/04-reward.png",
+    "boardId": "f6433cae-2f6f-4eda-a93a-3128c92a4c1c",
+    "routeName": "Deterministic SVG + HTML/CSS + browser export",
+    "showCaptions": true,
+    "prompt": "Single SenLearn iPad app screen, 1440×1080; reward. Preserve existing brand tree paths and forest-lesson.png. Exact Chinese and English labels composed in HTML. No generated bitmap, points, ranking or timed penalty."
+  }
+]

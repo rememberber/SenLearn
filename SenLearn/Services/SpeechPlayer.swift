@@ -50,6 +50,7 @@ final class SpeechPlayer: NSObject, ObservableObject {
     private var activeUtteranceID: ObjectIdentifier?
     private var pendingUtterance: AVSpeechUtterance?
     private var hasStartedSpeech = false
+    private var onPlaybackFinished: (() -> Void)?
     private var preparationTimeout: Task<Void, Never>?
     private var subscriptions = Set<AnyCancellable>()
 
@@ -109,15 +110,17 @@ final class SpeechPlayer: NSObject, ObservableObject {
             .store(in: &subscriptions)
     }
 
-    func speak(_ text: String) {
+    func speak(_ text: String, onFinished: (() -> Void)? = nil) {
         // Clear identity before stopping: delayed callbacks from a previous tap cannot
         // alter the new selection's playback state.
         stop()
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        onPlaybackFinished = onFinished
         lastText = trimmed
 
         guard let language = supportedLanguage(for: trimmed) else {
+            onPlaybackFinished = nil
             statusMessage = "请选择中文或英文文字后点读。"
             return
         }
@@ -126,6 +129,7 @@ final class SpeechPlayer: NSObject, ObservableObject {
             return
         }
         guard let voice = availableVoice(language: language) else {
+            onPlaybackFinished = nil
             let name = language == "zh-CN" ? "中文" : "英文"
             statusMessage = "这台设备的\(name)声音暂不可用，请在系统设置中添加声音后重试。"
             return
@@ -180,6 +184,7 @@ final class SpeechPlayer: NSObject, ObservableObject {
     }
 
     func stop() {
+        onPlaybackFinished = nil
         offlineRequestID = nil
         offlineTask?.cancel()
         offlineTask = nil
@@ -251,6 +256,9 @@ final class SpeechPlayer: NSObject, ObservableObject {
                 offlineRequestID = nil; offlineTask = nil
                 isSpeaking = false; isPaused = false; statusMessage = nil
                 deactivateAudioSession()
+                let finished = onPlaybackFinished
+                onPlaybackFinished = nil
+                finished?()
             } catch is CancellationError {
                 // stop() owns state cleanup; an old request must never alter a new one.
             } catch {
@@ -332,8 +340,10 @@ final class SpeechPlayer: NSObject, ObservableObject {
         isPaused = false
     }
 
-    private func didEnd(id: ObjectIdentifier) {
+    private func didEnd(id: ObjectIdentifier, successfully: Bool) {
         guard activeUtteranceID == id else { return }
+        let finished = successfully && hasStartedSpeech ? onPlaybackFinished : nil
+        onPlaybackFinished = nil
         activeUtteranceID = nil
         pendingUtterance = nil
         preparationTimeout?.cancel()
@@ -343,6 +353,7 @@ final class SpeechPlayer: NSObject, ObservableObject {
         hasStartedSpeech = false
         statusMessage = nil
         deactivateAudioSession()
+        finished?()
     }
 
     private func didPause(id: ObjectIdentifier, paused: Bool) {
@@ -359,12 +370,12 @@ extension SpeechPlayer: AVSpeechSynthesizerDelegate {
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         let id = ObjectIdentifier(utterance)
-        Task { @MainActor [weak self] in self?.didEnd(id: id) }
+        Task { @MainActor [weak self] in self?.didEnd(id: id, successfully: true) }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         let id = ObjectIdentifier(utterance)
-        Task { @MainActor [weak self] in self?.didEnd(id: id) }
+        Task { @MainActor [weak self] in self?.didEnd(id: id, successfully: false) }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didPause utterance: AVSpeechUtterance) {

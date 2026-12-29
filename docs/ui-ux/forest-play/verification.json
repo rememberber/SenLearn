@@ -1,0 +1,29 @@
+{
+  "verifiedAt": "2026-10-15T07:19:29.109Z",
+  "browser": "Headless Microsoft Edge / Playwright",
+  "desktop": [
+    1440,
+    1080
+  ],
+  "widthChecks": [
+    320,
+    390,
+    768,
+    1024
+  ],
+  "passed": [
+    "four deterministic exports",
+    "preview does not save rewards",
+    "stopped playback cannot complete a task",
+    "answer hidden during hunt",
+    "wrong answer and help",
+    "three-question completion",
+    "single sticker persisted",
+    "assistance tracked separately",
+    "return to reading",
+    "reload restores preferences and sticker",
+    "responsive widths",
+    "missing audio does not unlock answers",
+    "no uncaught page errors"
+  ]
+}

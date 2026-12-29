@@ -17,6 +17,11 @@ struct ReaderView: View {
     @State private var rotatingPage: BookPage?
     @State private var showingText = false
     @State private var confirmingRetry = false
+    @State private var hunt: WordHuntSession?
+    @State private var huntMessage = "先听声音，再点书页上的词。"
+    @State private var showingHuntReward = false
+    @State private var rewardNote = ""
+    @StateObject private var stickers = ReadingStickerStore()
     @Environment(\.scenePhase) private var scenePhase
     private let recognizer = TextRecognizer()
 
@@ -39,12 +44,16 @@ struct ReaderView: View {
                         }
                         ZStack(alignment: .top) {
                             WordPageCanvas(page: page, imageURL: library.imageURL(for: page), selectedID: selectedID,
-                                           color: UIColor(theme.accent), reduceMotion: appearance.reduceMotion, onCandidates: choose)
+                                           color: UIColor(theme.accent), reduceMotion: appearance.reduceMotion,
+                                           choosingAnswer: hunt != nil, onCandidates: choose)
                                 .accessibilityLabel("第 \(book.currentPageIndex + 1) 页，双指缩放书页")
                             if recognizing {
                                 Label { Text("正在识别第 \(book.currentPageIndex + 1) 页") } icon: { ProgressView().tint(theme.accent) }
                                     .font(.subheadline).padding(12).background(theme.surface, in: Capsule()).padding(.top, 12)
                             }
+                        }
+                        if geometry.size.width > 1000 {
+                            ScrollView { huntPanel(compact: false) }.frame(width: 250)
                         }
                     }.padding(.horizontal, geometry.size.width > 760 ? 26 : 12).padding(.top, 14)
                     if page.recognitionState == .failed {
@@ -55,6 +64,9 @@ struct ReaderView: View {
                         }.padding(12).foregroundStyle(theme.ink)
                     }
                     if !candidates.isEmpty { candidateChooser }
+                    if geometry.size.width <= 1000 {
+                        huntPanel(compact: true).padding(.horizontal, 12).padding(.top, 8)
+                    }
                     playbackDock(page: page, book: book, narrow: geometry.size.width < 600)
                 } else {
                     ContentUnavailableView("没有找到这本书", systemImage: "book.closed", description: Text("请返回书架重新打开。"))
@@ -64,9 +76,17 @@ struct ReaderView: View {
         .foregroundStyle(theme.ink)
         .task(id: page?.imageFilename) { await recognizeCurrentPage() }
         .onChange(of: page?.imageFilename) { _, _ in
-            speech.stop(); selectedID = nil; candidates = []; lastSpokenText = ""
+            exitHunt(); selectedID = nil; candidates = []; lastSpokenText = ""
         }
-        .onChange(of: scenePhase) { _, phase in if phase != .active { speech.stop() } }
+        .onChange(of: page?.lines) { _, _ in if hunt != nil { exitHunt() } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { speech.stop(); hunt?.beginListening() }
+        }
+        .onChange(of: speech.statusMessage) { _, status in
+            if hunt?.phase == .listening, status != nil, !speech.isSpeaking {
+                huntMessage = "声音暂不可用，点「再听一次」试试。"
+            }
+        }
         .onDisappear { speech.stop() }
         .sheet(isPresented: $showingCorrections) {
             if let page { CorrectionView(page: page, imageURL: library.imageURL(for: page), theme: theme) { updated in
@@ -83,6 +103,13 @@ struct ReaderView: View {
             }
         }
         .sheet(isPresented: $showingText) { textSheet }
+        .sheet(isPresented: $showingHuntReward, onDismiss: exitHunt) {
+            if let hunt {
+                WordHuntRewardView(session: hunt, theme: theme, note: rewardNote, speech: speech) {
+                    showingHuntReward = false
+                }
+            }
+        }
         .alert("重新识别这一页？", isPresented: $confirmingRetry) {
             Button("取消", role: .cancel) {}
             Button("重新识别", role: .destructive) { retryRecognition() }
@@ -110,13 +137,13 @@ struct ReaderView: View {
                     .padding(.horizontal, 19).padding(.vertical, 10).background(theme.softAccent, in: Capsule())
             }
             Menu {
-                Button("继续添加书页", systemImage: "plus.rectangle.on.rectangle", action: onAppend)
-                Button("检查文字", systemImage: "text.badge.checkmark") { speech.stop(); showingCorrections = true }
+                Button("继续添加书页", systemImage: "plus.rectangle.on.rectangle") { exitHunt(); onAppend() }
+                Button("检查文字", systemImage: "text.badge.checkmark") { exitHunt(); showingCorrections = true }
                     .disabled(page?.lines.isEmpty != false || recognizing)
-                Button("文字列表", systemImage: "text.alignleft") { showingText = true }
+                Button("文字列表", systemImage: "text.alignleft") { exitHunt(); showingText = true }
                     .disabled(page?.lines.isEmpty != false)
                 Button(appearance.parentPanel ? "收起页目录" : "显示页目录", systemImage: "sidebar.left") { appearance.parentPanel.toggle() }
-                Button("旋转书页", systemImage: "rotate.right") { speech.stop(); rotatingPage = page }
+                Button("旋转书页", systemImage: "rotate.right") { exitHunt(); rotatingPage = page }
                     .disabled(recognizing || page == nil).accessibilityIdentifier("reader.rotate")
                 Button("重新识别本页", systemImage: "arrow.clockwise") { confirmingRetry = true }.disabled(recognizing)
             } label: {
@@ -151,7 +178,7 @@ struct ReaderView: View {
 
     private var candidateChooser: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("你想听哪个词？").font(.caption).foregroundStyle(theme.ink.opacity(0.7))
+            Text(hunt == nil ? "你想听哪个词？" : "你想选哪个词？").font(.caption).foregroundStyle(theme.ink.opacity(0.7))
             ScrollView(.horizontal) {
                 HStack(spacing: 12) {
                     ForEach(candidates) { candidate in
@@ -167,7 +194,9 @@ struct ReaderView: View {
         VStack(spacing: narrow ? 10 : 12) {
             HStack(spacing: 12) {
                 Image(systemName: "hand.tap").foregroundStyle(theme.accent)
-                if let word {
+                if hunt?.phase == .listening {
+                    Text("听一听，找一找").font(.subheadline).accessibilityIdentifier("hunt.prompt")
+                } else if let word {
                     Text(word.text).font(.system(narrow ? .title3 : .title2, design: .serif, weight: .semibold)).lineLimit(1)
                         .accessibilityIdentifier("reader.selectedWord")
                 } else {
@@ -193,15 +222,19 @@ struct ReaderView: View {
             }.frame(minHeight: 34)
             HStack(spacing: narrow ? 8 : 16) {
                 actionButton("听单词", symbol: "speaker.wave.2.fill", color: theme.accent, ink: theme.onAccent,
-                             enabled: word != nil, narrow: narrow) { if let word { speak(word.text) } }
+                             enabled: word != nil || hunt?.phase == .listening, narrow: narrow) {
+                    if hunt?.phase == .listening { playHuntPrompt() } else if let word { speak(word.text) }
+                }
                     .accessibilityIdentifier("reader.word")
                 actionButton("听整句", symbol: "text.bubble", color: theme == .night ? theme.softAccent : Color(red: 0.74, green: 0.85, blue: 0.89),
-                             ink: theme == .night ? theme.ink : Color(red: 0.14, green: 0.25, blue: 0.28), enabled: word != nil, narrow: narrow) {
+                             ink: theme == .night ? theme.ink : Color(red: 0.14, green: 0.25, blue: 0.28), enabled: word != nil && hunt == nil, narrow: narrow) {
                     if let word { speak(TextRecognizer.sentence(containing: word.id, in: page.lines)) }
                 }.accessibilityIdentifier("reader.sentence")
                 actionButton("再听一次", symbol: "arrow.counterclockwise", color: theme == .night ? theme.surface : Color(red: 0.96, green: 0.83, blue: 0.50),
-                             ink: theme == .night ? theme.ink : Color(red: 0.27, green: 0.21, blue: 0.12), enabled: !lastSpokenText.isEmpty, narrow: narrow) {
-                    speak(lastSpokenText)
+                             ink: theme == .night ? theme.ink : Color(red: 0.27, green: 0.21, blue: 0.12), enabled: !lastSpokenText.isEmpty || hunt != nil, narrow: narrow) {
+                    if hunt?.phase == .listening { playHuntPrompt() }
+                    else if let hunt { speak(hunt.target.text) }
+                    else { speak(lastSpokenText) }
                 }.accessibilityIdentifier("reader.replay")
             }
             HStack(spacing: 14) {
@@ -212,7 +245,7 @@ struct ReaderView: View {
                     .disabled(book.currentPageIndex + 1 >= book.pages.count).accessibilityLabel("下一页").accessibilityIdentifier("reader.next")
                 Spacer()
                 Button { speak(page.text) } label: { Label("听整页", systemImage: "play.circle").font(.subheadline).frame(minHeight: 44) }
-                    .disabled(page.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(hunt != nil || page.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.foregroundStyle(theme.accent)
             if let status = speech.statusMessage {
                 Text(status).font(.caption).foregroundStyle(theme.ink.opacity(0.7)).accessibilityIdentifier("reader.speechStatus")
@@ -253,25 +286,85 @@ struct ReaderView: View {
     }
 
     private func select(_ word: RecognizedWord) {
+        if hunt != nil {
+            candidates = []
+            switch hunt?.answer(word) {
+            case .needsAudio: huntMessage = "先听完声音，再找找看；也可以重听。"
+            case .tryAgain: huntMessage = "再听一次，或者看看提示。"
+            case .found:
+                speech.stop(); selectedID = word.id
+                huntMessage = hunt?.usedHint == true ? "跟着提示，你找到它啦。" : "你自己找到了这个词！"
+            default: break
+            }
+            return
+        }
         selectedID = word.id; candidates = []; speak(word.text)
     }
     private func speak(_ text: String) { lastSpokenText = text; speech.speak(text) }
 
     private func turn(to index: Int) {
         guard let book, book.pages.indices.contains(index) else { return }
-        speech.stop()
+        exitHunt()
         do { try library.setReadingPosition(bookID: bookID, index: index) }
         catch { library.errorMessage = error.localizedDescription }
     }
 
     private func retryRecognition() {
         guard var page else { return }
+        exitHunt()
         page.recognitionState = .pending; page.recognitionError = nil
         page.lines = []; selectedID = nil; lastSpokenText = ""; speech.stop()
         do {
             try library.updatePage(page, in: bookID)
             Task { await recognizeCurrentPage() }
         } catch { library.errorMessage = error.localizedDescription }
+    }
+
+    private func huntPanel(compact: Bool) -> some View {
+        WordHuntPanel(session: hunt, availableCount: page.map { WordHuntSession.eligibleWords(on: $0).count } ?? 0,
+                      stickerCount: stickers.stickers.count, message: huntMessage, theme: theme,
+                      compact: compact, reduceMotion: appearance.reduceMotion,
+                      onStart: startHunt, onReplay: playHuntPrompt, onHint: {
+            guard hunt?.phase == .listening else { return }
+            hunt?.requestHint(); selectedID = hunt?.target.id
+            huntMessage = "小树帮你圈出来了，点点看。"
+        }, onNext: {
+            guard hunt?.phase == .found else { return }
+            speech.stop(); hunt?.advance(); selectedID = nil
+            if let hunt, hunt.phase == .complete {
+                do {
+                    let isNew = try stickers.collect(session: hunt, bookTitle: book?.title ?? "阅读")
+                    rewardNote = isNew ? "小贴纸已留在这台设备。阅读森林共有 \(stickers.stickers.count) 张贴纸。" : "这一页的小贴纸已经在阅读森林里了。又一次探索，也值得开心。"
+                } catch { rewardNote = error.localizedDescription }
+                showingHuntReward = true
+            } else { playHuntPrompt() }
+        }, onExit: exitHunt)
+    }
+
+    private func startHunt() {
+        guard let page, let session = WordHuntSession(page: page) else { return }
+        speech.stop(); selectedID = nil; candidates = []; lastSpokenText = ""
+        hunt = session
+        playHuntPrompt()
+    }
+
+    private func playHuntPrompt() {
+        guard let current = hunt, current.phase == .listening else { return }
+        hunt?.beginListening()
+        huntMessage = "先听声音，再点书页上的词。"
+        speech.speak(WordHuntSession.normalized(current.target.text)) {
+            guard hunt?.id == current.id, hunt?.index == current.index,
+                  hunt?.phase == .listening else { return }
+            hunt?.finishedListening()
+            huntMessage = "现在，在书页上找一找。"
+        }
+    }
+
+    private func exitHunt() {
+        speech.stop()
+        if hunt != nil { selectedID = nil; lastSpokenText = ""; candidates = [] }
+        hunt = nil
+        showingHuntReward = false
     }
 
     private func recognizeCurrentPage() async {

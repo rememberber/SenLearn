@@ -2,6 +2,57 @@ import XCTest
 
 final class ReadingFlowTests: XCTestCase {
     @MainActor
+    func testWordHuntOnRealOCRAndKokoroPlayback() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--reset-library"]
+        app.launch()
+        let sample = app.buttons["library.sample"]
+        XCTAssertTrue(sample.waitForExistence(timeout:10))
+        if !sample.isHittable { app.swipeUp() }
+        sample.tap()
+        XCTAssertTrue(app.buttons["squirrel"].firstMatch.waitForExistence(timeout:40))
+        let start = app.buttons["hunt.start"]
+        XCTAssertTrue(start.isEnabled)
+        start.tap()
+        XCTAssertTrue(app.staticTexts["hunt.prompt"].exists)
+        XCTAssertFalse(app.staticTexts["reader.selectedWord"].exists,"The question must not disclose its target.")
+        XCTAssertFalse(app.buttons["reader.sentence"].isEnabled)
+        capture("hunt-native-question",app)
+        for _ in 0..<3 {
+            // A temporary synthesis failure remains an explicit, retryable state.
+            let audioState = NSPredicate(format:"label == %@ OR label CONTAINS %@", "现在，在书页上找一找。", "声音暂不可用")
+            expectation(for:audioState,evaluatedWith:app.staticTexts["hunt.feedback"])
+            waitForExpectations(timeout:30)
+            if app.staticTexts["hunt.feedback"].label.contains("声音暂不可用") {
+                app.buttons["hunt.replay"].tap()
+            }
+            let ready = NSPredicate(format:"label == %@", "现在，在书页上找一找。")
+            expectation(for:ready,evaluatedWith:app.staticTexts["hunt.feedback"])
+            waitForExpectations(timeout:60)
+            app.buttons["hunt.hint"].tap()
+            let answer = app.buttons.matching(NSPredicate(format:"selected == true")).firstMatch
+            XCTAssertTrue(answer.waitForExistence(timeout:3),"Hint highlights an actual OCR word.")
+            answer.tap()
+            // The page's single tap waits for its double-tap zoom recognizer.
+            XCTAssertTrue(app.buttons["hunt.next"].waitForExistence(timeout:2),app.debugDescription)
+            app.buttons["hunt.next"].tap()
+        }
+        XCTAssertTrue(app.buttons["hunt.return"].waitForExistence(timeout:10))
+        XCTAssertTrue(app.staticTexts["今天和 3 个词打了招呼"].exists)
+        capture("hunt-native-reward",app)
+        app.buttons["hunt.return"].tap()
+        XCTAssertTrue(start.waitForExistence(timeout:5))
+        start.tap()
+        app.buttons["reader.next"].tap()
+        XCTAssertTrue(app.buttons["tiny"].firstMatch.waitForExistence(timeout:35))
+        XCTAssertFalse(app.buttons["hunt.exit"].exists,"Changing the page discards old questions.")
+        app.buttons["tiny"].firstMatch.tap()
+        XCTAssertEqual(app.staticTexts["reader.selectedWord"].label,"tiny")
+    }
+
+    @MainActor
     func testCompactReadingAndSettings() throws {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait

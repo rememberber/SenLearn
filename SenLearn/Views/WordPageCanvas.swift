@@ -8,6 +8,7 @@ struct WordPageCanvas: UIViewRepresentable {
     var selectedID: UUID?
     var color: UIColor
     var reduceMotion: Bool = false
+    var choosingAnswer: Bool = false
     var onCandidates: ([RecognizedWord]) -> Void
 
     func makeUIView(context: Context) -> PageScrollView { PageScrollView() }
@@ -16,6 +17,7 @@ struct WordPageCanvas: UIViewRepresentable {
         view.surface.onCandidates = onCandidates
         view.surface.words = page.lines.flatMap(\.words)
         view.surface.selectedID = selectedID
+        view.surface.choosingAnswer = choosingAnswer
         view.surface.selectionColor = color
         view.reduceMotion = reduceMotion
         if view.pageID != page.id || view.imageURL != imageURL {
@@ -102,8 +104,10 @@ final class PageSurface: UIView {
     var image: UIImage?
     var words: [RecognizedWord] = []
     var selectedID: UUID?
+    var choosingAnswer = false
     var selectionColor: UIColor = .systemGreen
     var onCandidates: (([RecognizedWord]) -> Void)?
+    private var wordElements: [UUID: WordAccessibilityElement] = [:]
     lazy var tapRecognizer = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
 
     override init(frame: CGRect) {
@@ -143,10 +147,16 @@ final class PageSurface: UIView {
     }
 
     func refreshAccessibility() {
+        let currentIDs = Set(words.map(\.id))
+        wordElements = wordElements.filter { currentIDs.contains($0.key) }
         accessibilityElements = words.map { word in
-            let element = WordAccessibilityElement(accessibilityContainer: self)
+            // Keep identity stable while feedback or playback updates SwiftUI.
+            // Replacing these objects on every update loses VoiceOver focus and
+            // can invalidate a tap between its accessibility lookup and activation.
+            let element = wordElements[word.id] ?? WordAccessibilityElement(accessibilityContainer: self)
+            wordElements[word.id] = element
             element.accessibilityLabel = word.text
-            element.accessibilityHint = "点两下听发音"
+            element.accessibilityHint = choosingAnswer ? "点两下选择这个词" : "点两下听发音"
             element.accessibilityTraits = word.id == selectedID ? [.button, .selected] : [.button]
             element.accessibilityFrameInContainerSpace = wordRect(word)
             element.action = { [weak self] in self?.onCandidates?([word]) }
