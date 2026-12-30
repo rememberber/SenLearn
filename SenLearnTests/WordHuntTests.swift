@@ -1,12 +1,19 @@
 import XCTest
+import UIKit
 @testable import SenLearn
 
 @MainActor
 final class WordHuntTests: XCTestCase {
     func testAccessibilityKeepsWordIdentityAcrossFeedbackUpdates() throws {
-        let surface = PageSurface(frame:CGRect(x:0,y:0,width:1000,height:1000))
+        let canvas = PageScrollView()
+        canvas.frame = CGRect(x:0,y:0,width:600,height:450)
+        let surface = canvas.surface
+        let image = UIGraphicsImageRenderer(size:CGSize(width:1000,height:1000)).image { _ in }
         let target = word("seed")
-        surface.words = [target]
+        surface.geometryPending(resetIdentity:true)
+        surface.image = image; surface.words = [target]; canvas.pageSize = image.size
+        canvas.needsFit = true; canvas.layoutSubviews()
+        XCTAssertTrue(surface.geometryReady, "A real fitted page exposes its word targets.")
         surface.refreshAccessibility()
         let original = try XCTUnwrap(surface.accessibilityElements?.first as? WordAccessibilityElement)
         surface.choosingAnswer = true; surface.selectedID = target.id
