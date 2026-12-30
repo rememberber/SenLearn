@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SpeechLicensesView: View {
     @Environment(\.dismiss) private var dismiss
-    private let licenses = ["KokoroApache2", "SherpaApache2", "OnnxRuntimeMIT", "OnnxRuntimeThirdPartyNotices", "CppJiebaMIT"]
+    private let licenses = ["KokoroApache2", "SherpaApache2", "SherpaLinkedThirdPartyNotices", "OnnxRuntimeMIT", "OnnxRuntimeThirdPartyNotices", "CppJiebaMIT"]
     var body: some View {
         NavigationStack {
             List {

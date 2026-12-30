@@ -13,13 +13,14 @@ concurrency:
   cancel-in-progress: true
 jobs:
   simulator:
-    name: Actual simulator (${{ matrix.device }})
-    runs-on: macos-15
+    name: Actual simulator (${{ matrix.device }}, ${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         device: [ipad, iphone]
+        runner: [macos-15, macos-15-intel]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -27,6 +28,10 @@ jobs:
       - name: Verify Xcode and pinned build assets
         run: |
           xcodebuild -version
+          uname -m
+          git rev-parse HEAD > "${RUNNER_TEMP}/senlearn-source-commit.txt"
+          uname -m > "${RUNNER_TEMP}/senlearn-runner-arch.txt"
+          xcodebuild -version > "${RUNNER_TEMP}/senlearn-xcode-version.txt"
           python3 scripts/prepare_kokoro.py
       - name: Select existing supported ordinary simulator
         id: device
@@ -46,6 +51,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: SenLearn-${{ matrix.device }}-${{ github.sha }}
-          path: ${{ runner.temp }}/SenLearn-${{ matrix.device }}.xcresult
+          name: SenLearn-${{ matrix.device }}-${{ matrix.runner }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/SenLearn-${{ matrix.device }}.xcresult
+            ${{ runner.temp }}/senlearn-source-commit.txt
+            ${{ runner.temp }}/senlearn-runner-arch.txt
+            ${{ runner.temp }}/senlearn-xcode-version.txt
           if-no-files-found: warn

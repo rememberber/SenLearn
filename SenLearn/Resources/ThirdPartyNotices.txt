@@ -21,6 +21,8 @@ cppjieba（中文分词词典）
 
 ONNX Runtime v1.28.2 官方 ThirdPartyNotices.txt：Git blob fbd9f9a95f6013d8ecaef81e02b0033e5882a675，SHA256 0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2；源文件 https://github.com/microsoft/onnxruntime/blob/v1.28.2/ThirdPartyNotices.txt。
 
+Sherpa iOS 静态包和头文件依赖的上游许可正文、固定版本与源码链接见 SherpaLinkedThirdPartyNotices.txt；Eigen 5.0.1 的 MPL 2.0 覆盖源码可从其中精确来源获取。
+
 当前候选使用词典前端；上游已移除内置 eSpeak NG / piper-phonemize，安装时不复制旧 eSpeak 数据。完整第三方分发条件仍须核实。
 
 以上组件在本机处理朗读文字，应用运行时不请求网络、不上传文字。
