@@ -14,6 +14,9 @@ struct ReaderView: View {
     @State private var recognizing = false
     @State private var recognitionGeneration = UUID()
     @State private var showingCorrections = false
+    @State private var showingParentTools = false
+    @State private var parentAction: ParentAction?
+    private enum ParentAction { case append, correction, text, directory, rotate, retry }
     @State private var rotatingPage: BookPage?
     @State private var showingText = false
     @State private var confirmingRetry = false
@@ -88,6 +91,9 @@ struct ReaderView: View {
             }
         }
         .onDisappear { speech.stop() }
+        .sheet(isPresented: $showingParentTools, onDismiss: applyParentAction) {
+            parentToolsSheet
+        }
         .sheet(isPresented: $showingCorrections) {
             if let page { CorrectionView(page: page, imageURL: library.imageURL(for: page), theme: theme) { updated in
                 do {
@@ -136,24 +142,57 @@ struct ReaderView: View {
                 Label("点读", systemImage: "book").font(.subheadline.bold())
                     .padding(.horizontal, 19).padding(.vertical, 10).background(theme.softAccent, in: Capsule())
             }
-            Menu {
-                Button("继续添加书页", systemImage: "plus.rectangle.on.rectangle") { exitHunt(); onAppend() }
-                Button("检查文字", systemImage: "text.badge.checkmark") { exitHunt(); showingCorrections = true }
-                    .disabled(page?.lines.isEmpty != false || recognizing)
-                Button("文字列表", systemImage: "text.alignleft") { exitHunt(); showingText = true }
-                    .disabled(page?.lines.isEmpty != false)
-                Button(appearance.parentPanel ? "收起页目录" : "显示页目录", systemImage: "sidebar.left") { appearance.parentPanel.toggle() }
-                Button("旋转书页", systemImage: "rotate.right") { exitHunt(); rotatingPage = page }
-                    .disabled(recognizing || page == nil).accessibilityIdentifier("reader.rotate")
-                Button("重新识别本页", systemImage: "arrow.clockwise") { confirmingRetry = true }.disabled(recognizing)
+            Button {
+                parentAction = nil
+                showingParentTools = true
             } label: {
                 Image(systemName: "ellipsis").font(.title3).frame(width: 44, height: 48).contentShape(Rectangle())
-            }.accessibilityLabel("家长辅助").accessibilityIdentifier("reader.more")
+            }.buttonStyle(.plain).accessibilityLabel("家长辅助").accessibilityIdentifier("reader.more")
             RoundTool(title: "设置", symbol: "slider.horizontal.3", theme: theme, action: onSettings)
                 .accessibilityIdentifier("reader.settings")
         }.padding(.horizontal, wide ? 26 : 14).padding(.vertical, 8)
             .background(theme.surface)
             .overlay(alignment: .bottom) { Rectangle().fill(theme.accent.opacity(0.08)).frame(height: 1) }
+    }
+
+    private var parentToolsSheet: some View {
+        NavigationStack {
+            List {
+                Button("继续添加书页", systemImage: "plus.rectangle.on.rectangle") { selectParentAction(.append) }
+                Button("检查文字", systemImage: "text.badge.checkmark") { selectParentAction(.correction) }
+                    .disabled(page?.lines.isEmpty != false || recognizing)
+                Button("文字列表", systemImage: "text.alignleft") { selectParentAction(.text) }
+                    .disabled(page?.lines.isEmpty != false)
+                Button(appearance.parentPanel ? "收起页目录" : "显示页目录", systemImage: "sidebar.left") { selectParentAction(.directory) }
+                Button("旋转书页", systemImage: "rotate.right") { selectParentAction(.rotate) }
+                    .disabled(recognizing || page == nil).accessibilityIdentifier("reader.rotate")
+                Button("重新识别本页", systemImage: "arrow.clockwise") { selectParentAction(.retry) }
+                    .disabled(recognizing)
+            }
+            .foregroundStyle(theme.ink)
+            .scrollContentBackground(.hidden)
+            .background(theme.surface)
+            .navigationTitle("家长辅助").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { showingParentTools = false } } }
+        }.presentationDetents([.medium, .large])
+    }
+
+    private func selectParentAction(_ action: ParentAction) {
+        parentAction = action
+        showingParentTools = false
+    }
+
+    private func applyParentAction() {
+        guard let action = parentAction else { return }
+        parentAction = nil
+        switch action {
+        case .append: exitHunt(); onAppend()
+        case .correction: exitHunt(); showingCorrections = true
+        case .text: exitHunt(); showingText = true
+        case .directory: appearance.parentPanel.toggle()
+        case .rotate: exitHunt(); rotatingPage = page
+        case .retry: confirmingRetry = true
+        }
     }
 
     private func thumbnails(book: Book) -> some View {
