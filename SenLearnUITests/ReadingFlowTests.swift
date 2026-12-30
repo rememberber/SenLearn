@@ -273,6 +273,73 @@ final class ReadingFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testRegionReviewAndBookmarkedPageDirectory() throws {
+        continueAfterFailure=false
+        XCUIDevice.shared.orientation = .portrait
+        let app=XCUIApplication()
+        app.launchArguments=["--ui-testing","--reset-library"]
+        app.launch()
+        let sample=app.buttons["library.sample"]
+        XCTAssertTrue(sample.waitForExistence(timeout:10))
+        if !sample.isHittable {app.swipeUp()}
+        sample.tap()
+        XCTAssertTrue(app.buttons["squirrel"].firstMatch.waitForExistence(timeout:40))
+        app.buttons["reader.more"].tap()
+        let correction=app.buttons["reader.correction"]
+        XCTAssertTrue(correction.waitForExistence(timeout:10))
+        correction.tap()
+        let review=app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@", "correction.region.")).firstMatch
+        for _ in 0..<4 where !review.isHittable {app.swipeUp()}
+        XCTAssertTrue(review.waitForExistence(timeout:10))
+        XCTAssertTrue(review.isHittable)
+        review.tap()
+        let recognize=app.buttons["region.analyze"]
+        for _ in 0..<4 where !recognize.isHittable {app.swipeUp()}
+        XCTAssertTrue(recognize.waitForExistence(timeout:10))
+        XCTAssertTrue(recognize.isHittable)
+        recognize.tap()
+        let preview=app.staticTexts["region.result"]
+        XCTAssertTrue(preview.waitForExistence(timeout:45))
+        XCTAssertFalse(preview.label.isEmpty)
+        if !preview.isHittable {app.swipeUp()}
+        XCTAssertTrue(preview.isHittable)
+        XCTAssertTrue(app.buttons["region.apply"].isEnabled)
+        capture("region-review",app)
+        app.buttons["region.apply"].tap()
+        let save=app.buttons["correction.save"]
+        XCTAssertTrue(save.waitForExistence(timeout:10))
+        save.tap()
+        XCTAssertTrue(app.buttons["reader.directory"].waitForExistence(timeout:10))
+        app.buttons["reader.directory"].tap()
+        let bookmark=app.buttons["directory.bookmark.1"]
+        XCTAssertTrue(bookmark.waitForExistence(timeout:10))
+        bookmark.tap()
+        expectation(for:NSPredicate(format:"label == %@", "移除书签"),evaluatedWith:bookmark)
+        waitForExpectations(timeout:5)
+        XCTAssertEqual(bookmark.label,"移除书签")
+        let only=app.switches["directory.bookmarksOnly"]
+        XCTAssertTrue(only.exists)
+        only.tap()
+        expectation(for:NSPredicate(format:"exists == false"),evaluatedWith:app.buttons["directory.page.2"])
+        waitForExpectations(timeout:5)
+        XCTAssertFalse(app.buttons["directory.page.2"].exists)
+        capture("bookmarked-directory",app)
+        app.buttons["directory.page.1"].tap()
+        XCTAssertTrue(app.staticTexts["reader.pageCounter"].waitForExistence(timeout:10))
+        XCTAssertEqual(app.staticTexts["reader.pageCounter"].label,"1 / 2")
+        // Real continuous reading starts, and explicit navigation cancels it.
+        let continuous=app.buttons["reader.continuous"]
+        XCTAssertTrue(continuous.isHittable)
+        continuous.tap()
+        XCTAssertTrue(app.staticTexts["reader.reading"].waitForExistence(timeout:10))
+        app.buttons["reader.next"].tap()
+        expectation(for:NSPredicate(format:"exists == false"),evaluatedWith:app.staticTexts["reader.reading"])
+        waitForExpectations(timeout:5)
+        XCTAssertFalse(app.staticTexts["reader.reading"].exists)
+        XCTAssertEqual(app.staticTexts["reader.pageCounter"].label,"2 / 2")
+    }
+
+    @MainActor
     private func waitForPlaybackToSettle(_ stopControl: XCUIElement) {
         let finished = NSPredicate(format: "exists == false")
         expectation(for: finished, evaluatedWith: stopControl)

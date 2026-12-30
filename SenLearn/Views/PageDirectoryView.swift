@@ -16,7 +16,7 @@ struct PageDirectoryView: View {
         NavigationStack {
             List {
                 if let book {
-                    Toggle("只看书签",isOn:$bookmarksOnly).tint(theme.accent)
+                    Toggle("只看书签",isOn:$bookmarksOnly).tint(theme.accent).accessibilityIdentifier("directory.bookmarksOnly")
                     ForEach(Array(book.pages.enumerated()).filter { !bookmarksOnly || (book.bookmarkedPageIDs ?? []).contains($0.element.id) },id:\.element.id) { index,page in
                         HStack(spacing:12) {
                             Button { onTurn(index); dismiss() } label: {
@@ -29,11 +29,12 @@ struct PageDirectoryView: View {
                                     Spacer()
                                     if index == book.currentPageIndex { Image(systemName:"checkmark.circle.fill").foregroundStyle(theme.accent) }
                                 }.contentShape(Rectangle())
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(.plain).accessibilityIdentifier("directory.page.\(index+1)")
                             Button { perform { try library.toggleBookmark(bookID:bookID,pageID:page.id) } } label: {
                                 Image(systemName:(book.bookmarkedPageIDs ?? []).contains(page.id) ? "bookmark.fill" : "bookmark")
                                     .frame(width:44,height:44).foregroundStyle(theme.accent)
                             }.buttonStyle(.borderless).accessibilityLabel((book.bookmarkedPageIDs ?? []).contains(page.id) ? "移除书签" : "添加书签")
+                                .accessibilityIdentifier("directory.bookmark.\(index+1)")
                             Button(role:.destructive) { deletion=page; showDelete=true } label: {
                                 Image(systemName:"trash").frame(width:44,height:44)
                             }.buttonStyle(.borderless).disabled(book.pages.count<=1).accessibilityLabel("删除第 \(index+1) 页")

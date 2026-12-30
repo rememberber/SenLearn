@@ -123,6 +123,28 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.deletePage(bookID:id,expected:last))
     }
 
+    func testRegionReviewRejectsStaleEditorAndInvalidHistoryWithoutChangingPage() throws {
+        let root=temporaryRoot()
+        defer {try? FileManager.default.removeItem(at:root)}
+        let store=LibraryStore(rootDirectory:root)
+        let id=try store.importMaterial(sampleMaterial())
+        let first=try XCTUnwrap(store.book(id:id)?.pages.first)
+        var reviewed=first
+        let old=NormalizedRect(x:0.1,y:0.2,width:0.3,height:0.04),fresh=NormalizedRect(x:0.12,y:0.21,width:0.25,height:0.035)
+        let original=RecognizedLine(text:"Hcllo",bounds:old,words:[.init(text:"Hcllo",bounds:old)],confidence:0.5)
+        reviewed.lines=[try XCTUnwrap(original.applyingCorrection("Hello").applyingRegionRecognition(
+            RecognizedLine(text:"Hello",bounds:fresh,words:[.init(text:"Hello",bounds:fresh)],confidence:0.99)))]
+        reviewed.recognitionState = .ready;reviewed.recognitionSource = .mixed
+        try store.updatePage(reviewed,in:id,expected:first)
+        XCTAssertThrowsError(try store.updatePage(first,in:id,expected:first))
+        var invalid=reviewed;invalid.lines[0].confidence=1.5
+        XCTAssertThrowsError(try store.updatePage(invalid,in:id,expected:reviewed))
+        invalid=reviewed;invalid.lines[0].originalBounds=NormalizedRect(x:2,y:0,width:0.1,height:0.1)
+        XCTAssertThrowsError(try store.updatePage(invalid,in:id,expected:reviewed))
+        XCTAssertEqual(store.book(id:id)?.pages.first,reviewed)
+        XCTAssertEqual(LibraryStore(rootDirectory:root).book(id:id)?.pages.first,reviewed)
+    }
+
     func testBackupRoundTripCopiesAndRetainsOriginalOnFailedTransaction() async throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -136,7 +158,11 @@ final class LibraryStoreTests: XCTestCase {
         try store.setReadingPosition(bookID: originalID, index: 1)
         var page = try XCTUnwrap(store.book(id: originalID)?.pages.first)
         let bounds = NormalizedRect(x: 0.1, y: 0.2, width: 0.3, height: 0.1)
-        page.lines = [RecognizedLine(text: "Hcllo", bounds: bounds, words: [.init(text: "Hcllo", bounds: bounds)]).applyingCorrection("Hello")]
+        let originalLine=RecognizedLine(text:"Hcllo",bounds:bounds,words:[.init(text:"Hcllo",bounds:bounds)],confidence:0.42)
+        let fresh=NormalizedRect(x:0.11,y:0.21,width:0.28,height:0.09)
+        page.lines=[try XCTUnwrap(originalLine.applyingCorrection("Hello").applyingRegionRecognition(
+            RecognizedLine(text:"Hello",bounds:fresh,words:[.init(text:"Hello",bounds:fresh)],confidence:0.99)))]
+        page.recognitionSource = .mixed
         page.recognitionState = .ready
         try store.updatePage(page, in: originalID)
         try store.toggleBookmark(bookID:originalID,pageID:page.id)
@@ -159,6 +185,8 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertNotEqual(copy.id, originalID)
         XCTAssertEqual(copy.currentPageIndex, original.currentPageIndex)
         XCTAssertEqual(copy.pages[0].lines, page.lines)
+        XCTAssertEqual(copy.pages[0].recognitionSource, .mixed)
+        XCTAssertEqual(copy.pages[0].lines.first?.restoringOriginalRecognition(), originalLine)
         XCTAssertEqual(original.pages[0].pdfSource, PDFPageSource(filename: original.sourceFilenames[0], index: 0))
         XCTAssertEqual(copy.pages[0].pdfSource, PDFPageSource(filename: copy.sourceFilenames[0], index: 0))
         XCTAssertEqual(copy.pages[1].pdfSource, PDFPageSource(filename: copy.sourceFilenames[0], index: 1))

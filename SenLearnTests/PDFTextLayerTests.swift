@@ -18,16 +18,24 @@ final class PDFTextLayerTests: XCTestCase {
             NSAttributedString.Key(kCTFontAttributeName as String): font,
             NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray:0,alpha:1)
         ]
-        for i in 0..<6 {
+        for i in 0..<7 {
             context.beginPDFPage([kCGPDFContextCropBox as String:cropData] as CFDictionary)
             context.textMatrix = .identity
-            if i < 5 {
+            if i < 5 || i == 6 {
                 if i == 4 { context.setTextDrawingMode(.invisible) }
                 for (text,x,y) in [("Forest rabbit",70,210),("quiet garden",80,150)] {
                     context.textPosition = CGPoint(x:x,y:y)
                     CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string:text,attributes:attributes)),context)
                 }
                 context.setTextDrawingMode(.fill)
+                if i == 6 {
+                    let raster=UIGraphicsImageRenderer(size:CGSize(width:200,height:55)).image { image in
+                        UIColor.white.setFill();image.fill(CGRect(x:0,y:0,width:200,height:55))
+                        ("Raster words" as NSString).draw(at:CGPoint(x:8,y:5),
+                            withAttributes:[.font:UIFont.systemFont(ofSize:24),.foregroundColor:UIColor.black])
+                    }
+                    context.draw(try XCTUnwrap(raster.cgImage),in:CGRect(x:80,y:60,width:180,height:50))
+                }
             } else {
                 context.setFillColor(CGColor(gray:0.25,alpha:1))
                 context.fill(CGRect(x:90,y:80,width:140,height:100))
@@ -47,9 +55,9 @@ final class PDFTextLayerTests: XCTestCase {
         try fixture().write(to:file)
         let staged = try await MaterialImporter().stageFile(at:file,in:root)
         defer { staged.discard() }
-        XCTAssertEqual(staged.manifest.pages.count,6)
+        XCTAssertEqual(staged.manifest.pages.count,7)
         let source = try XCTUnwrap(staged.manifest.source)
-        for index in 0..<6 {
+        for index in 0..<7 {
             let page = staged.manifest.pages[index]
             XCTAssertEqual(page.pdfSource,PDFPageSource(filename:source,index:index))
             if index < 4 {

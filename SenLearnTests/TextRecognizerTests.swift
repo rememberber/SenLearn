@@ -99,6 +99,44 @@ final class TextRecognizerTests: XCTestCase {
         XCTAssertLessThan(lines[0].bounds.y, lines[1].bounds.y)
     }
 
+    func testClearColumnsReadDownBeforeCrossingAndAmbiguousLayoutsFallback() {
+        var left1=line("left one",words:["left","one"]),left2=line("left two",words:["left","two"])
+        var right1=line("right one",words:["right","one"]),right2=line("right two",words:["right","two"])
+        left1.bounds=NormalizedRect(x:0.1,y:0.2,width:0.28,height:0.04)
+        left2.bounds=NormalizedRect(x:0.1,y:0.29,width:0.28,height:0.04)
+        right1.bounds=NormalizedRect(x:0.6,y:0.2,width:0.28,height:0.04)
+        right2.bounds=NormalizedRect(x:0.6,y:0.29,width:0.28,height:0.04)
+        let input=[right2,left2,right1,left1]
+        XCTAssertEqual(TextRecognizer.readingOrder(input).map(\.text),["left one","left two","right one","right two"])
+        var spanning=line("spanning",words:["spanning"])
+        spanning.bounds=NormalizedRect(x:0.15,y:0.245,width:0.7,height:0.04)
+        XCTAssertNil(TextRecognizer.columnOrder(input+[spanning]))
+        XCTAssertTrue(TextRecognizer.hasPossibleColumns(input+[spanning]))
+    }
+
+    func testActualRegionOCRMapsWordBoxesToPageAndDoesNotReadOutside() async throws {
+        let format=UIGraphicsImageRendererFormat(); format.scale=1;format.opaque=true
+        let image=UIGraphicsImageRenderer(size:CGSize(width:1600,height:900),format:format).image { context in
+            UIColor.white.setFill();context.fill(CGRect(x:0,y:0,width:1600,height:900))
+            let a:[NSAttributedString.Key:Any]=[.font:UIFont.systemFont(ofSize:82),.foregroundColor:UIColor.black]
+            ("Forest outside" as NSString).draw(at:CGPoint(x:140,y:80),withAttributes:a)
+            ("Quiet rabbit" as NSString).draw(at:CGPoint(x:540,y:500),withAttributes:a)
+        }
+        let url=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".jpg")
+        defer {try? FileManager.default.removeItem(at:url)}
+        try XCTUnwrap(image.jpegData(compressionQuality:1)).write(to:url)
+        let region=NormalizedRect(x:0.25,y:0.46,width:0.6,height:0.3)
+        let lines=try await TextRecognizer().recognize(imageURL:url,region:region)
+        XCTAssertEqual(lines.map(\.text),["Quiet rabbit"])
+        XCTAssertNotNil(lines[0].confidence)
+        XCTAssertTrue(lines.flatMap(\.words).allSatisfy{region.cgRect.insetBy(dx:-0.002,dy:-0.002).contains($0.bounds.cgRect)})
+        XCTAssertGreaterThan(lines[0].bounds.y,0.46)
+        do {
+            _=try await TextRecognizer().recognize(imageURL:url,region:NormalizedRect(x:0.99,y:0.9,width:0.5,height:0.1))
+            XCTFail("Out-of-page region accepted")
+        } catch TextRecognizer.RecognitionError.invalidRegion {}
+    }
+
     private func line(_ text: String, words: [String]) -> RecognizedLine {
         let bounds = NormalizedRect(x: 0.1, y: 0.1, width: 0.8, height: 0.1)
         return RecognizedLine(text: text, bounds: bounds, words: words.map { RecognizedWord(text: $0, bounds: bounds) })

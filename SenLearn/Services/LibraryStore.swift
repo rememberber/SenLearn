@@ -192,7 +192,7 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    func updatePage(_ page: BookPage, in bookID: UUID) throws {
+    func updatePage(_ page: BookPage, in bookID: UUID, expected: BookPage? = nil) throws {
         try recordingErrors {
             try requireAvailable()
             guard var updatedBook = book(id: bookID) else { throw StoreError.bookNotFound }
@@ -200,6 +200,7 @@ final class LibraryStore: ObservableObject {
                 throw StoreError.pageNotFound
             }
             let existingPage = updatedBook.pages[index]
+            if let expected, expected != existingPage { throw StoreError.pageChanged }
             guard page.imageFilename == existingPage.imageFilename,
                   page.pixelWidth == existingPage.pixelWidth,
                   page.pixelHeight == existingPage.pixelHeight,
@@ -649,7 +650,10 @@ final class LibraryStore: ObservableObject {
         for line in page.lines {
             guard validBounds(line.bounds),
                   line.words.allSatisfy({ validBounds($0.bounds) }),
-                  line.originalWords?.allSatisfy({ validBounds($0.bounds) }) ?? true else {
+                  line.originalWords?.allSatisfy({ validBounds($0.bounds) }) ?? true,
+                  line.originalBounds.map(validBounds) ?? true,
+                  line.confidence.map({ $0.isFinite && (0...1).contains($0) }) ?? true,
+                  line.originalConfidence.map({ $0.isFinite && (0...1).contains($0) }) ?? true else {
                 throw StoreError.invalidBounds
             }
         }
@@ -694,7 +698,7 @@ final class LibraryStore: ObservableObject {
             case .noPages: "没有可导入的页面。"
             case .invalidImage: "页面图片或尺寸无效。"
             case .bookNotFound: "没有找到这本书。"
-            case .pageChanged: "书页已更新，请关闭后重新打开旋转工具。"
+            case .pageChanged: "书页已更新，请关闭后重新打开当前工具。"
             case .pageNotFound: "没有找到这个页面。"
             case .invalidPageIndex: "阅读页码超出了书本范围。"
             case .emptyTitle: "书名不能为空。"

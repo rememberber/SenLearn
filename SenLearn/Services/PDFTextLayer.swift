@@ -21,7 +21,7 @@ enum PDFTextLayer {
     /// PDFKit's native line sequence is retained for reading order (including columns).
     static func recognize(_ page: PDFPage) throws -> [RecognizedLine]? {
         guard let reference = page.pageRef, let geometry = drawingGeometry(reference),
-              let text = page.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+              !hasExternalObjects(reference), let text = page.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let source = text as NSString
         guard source.length <= 12_000, source.length == page.numberOfCharacters,
               !text.contains("\u{FFFD}"), !text.unicodeScalars.contains(where: { $0.value == 0 }) else { return nil }
@@ -70,7 +70,30 @@ enum PDFTextLayer {
         }
         guard !lines.isEmpty, lines.contains(where: { !$0.words.isEmpty }) else { return nil }
         guard lines.reduce(0, { $0 + $1.words.count }) <= 1_200 else { return nil }
+        if let columns = TextRecognizer.columnOrder(lines) { return columns }
+        if TextRecognizer.hasPossibleColumns(lines) { return nil }
         return lines
+    }
+
+    /// A page with image/Form XObjects may contain visible text not represented in
+    /// the searchable layer. Treat any external object conservatively as a mixed
+    /// page and use Vision over the actual rendered image. Resources can be inherited.
+    private static func hasExternalObjects(_ page: CGPDFPage) -> Bool {
+        var current = page.dictionary
+        for _ in 0..<32 {
+            guard let dictionary = current else { return false }
+            var resources: CGPDFDictionaryRef?
+            if CGPDFDictionaryGetDictionary(dictionary, "Resources", &resources), let resources {
+                var objects: CGPDFDictionaryRef?
+                if CGPDFDictionaryGetDictionary(resources, "XObject", &objects), let objects,
+                   CGPDFDictionaryGetCount(objects) > 0 { return true }
+                return false
+            }
+            var parent: CGPDFDictionaryRef?
+            if !CGPDFDictionaryGetDictionary(dictionary, "Parent", &parent) { return false }
+            current = parent
+        }
+        return true
     }
 
     /// Geometry alone can describe invisible text. Require real contrast inside every

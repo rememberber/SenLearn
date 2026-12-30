@@ -9,6 +9,17 @@ struct NormalizedRect: Codable, Equatable, Sendable {
 
     /// Top-left origin, normalized to the upright page image.
     var cgRect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+
+    var isUsable: Bool {
+        [x, y, width, height].allSatisfy(\.isFinite) && x >= 0 && y >= 0 &&
+            width > 0 && height > 0 && x + width <= 1.000001 && y + height <= 1.000001
+    }
+
+    /// Map an actual crop-local observation into the pixel-aligned page region.
+    func mapped(in region: NormalizedRect) -> NormalizedRect {
+        NormalizedRect(x: region.x + x * region.width, y: region.y + y * region.height,
+                       width: width * region.width, height: height * region.height)
+    }
 }
 
 struct RecognizedWord: Identifiable, Codable, Equatable, Sendable {
@@ -24,6 +35,12 @@ struct RecognizedLine: Identifiable, Codable, Equatable, Sendable {
     var words: [RecognizedWord]
     var originalText: String? = nil
     var originalWords: [RecognizedWord]? = nil
+    // Vision confidence is unavailable for legacy/PDF text; do not invent it.
+    var confidence: Double? = nil
+    var originalBounds: NormalizedRect? = nil
+    var originalConfidence: Double? = nil
+
+    var needsReview: Bool { confidence.map { $0 < 0.75 } ?? false }
 
     func applyingCorrection(_ newText: String) -> RecognizedLine {
         guard newText != text else { return self }
@@ -32,14 +49,50 @@ struct RecognizedLine: Identifiable, Codable, Equatable, Sendable {
         let sourceText = originalText ?? text
         let sourceWords = originalWords ?? words
         if newText == sourceText {
-            result.words = sourceWords
-            result.originalText = nil
-            result.originalWords = nil
+            return restoringOriginalRecognition()
         } else {
             result.originalText = sourceText
             result.originalWords = sourceWords
             result.words = []
+            // Preserve old geometry only as history, never as new hit targets.
+            if originalText == nil {
+                result.originalBounds = bounds
+                result.originalConfidence = confidence
+            }
         }
+        return result
+    }
+
+    func restoringOriginalRecognition() -> RecognizedLine {
+        guard let originalText else { return self }
+        var result = self
+        result.text = originalText
+        result.words = originalWords ?? []
+        result.bounds = originalBounds ?? bounds
+        result.confidence = originalBounds == nil ? confidence : originalConfidence
+        result.originalText = nil; result.originalWords = nil
+        result.originalBounds = nil; result.originalConfidence = nil
+        return result
+    }
+
+    /// Explicit region review can restore word hit boxes only from a real matching
+    /// recognition result. A manual correction never silently changes to OCR text.
+    func applyingRegionRecognition(_ recognized: RecognizedLine) -> RecognizedLine? {
+        guard !recognized.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              recognized.bounds.isUsable, !recognized.words.isEmpty,
+              recognized.words.allSatisfy({ $0.bounds.isUsable }),
+              originalText == nil || recognized.text == text else { return nil }
+        var result = self
+        if originalText == nil {
+            result.originalText = text
+            result.originalWords = words
+            result.originalBounds = bounds
+            result.originalConfidence = confidence
+        }
+        result.text = recognized.text
+        result.bounds = recognized.bounds
+        result.words = recognized.words
+        result.confidence = recognized.confidence
         return result
     }
 }
@@ -49,7 +102,7 @@ enum RecognitionState: String, Codable, Sendable {
 }
 
 enum RecognitionSource: String, Codable, Sendable {
-    case pdfText, vision
+    case pdfText, vision, mixed
 }
 
 struct PDFPageSource: Codable, Equatable, Sendable {

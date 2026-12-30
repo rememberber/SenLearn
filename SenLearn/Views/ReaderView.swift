@@ -126,7 +126,7 @@ struct ReaderView: View {
         .sheet(isPresented: $showingCorrections) {
             if let page { CorrectionView(page: page, imageURL: library.imageURL(for: page), theme: theme) { updated in
                 do {
-                    try library.updatePage(updated, in: bookID)
+                    try library.updatePage(updated, in: bookID, expected: page)
                     speech.stop(); selectedID = nil; lastSpokenText = ""
                     return true
                 } catch { library.errorMessage = error.localizedDescription; return false }
@@ -194,7 +194,7 @@ struct ReaderView: View {
             List {
                 Button("继续添加书页", systemImage: "plus.rectangle.on.rectangle") { selectParentAction(.append) }
                 Button("检查文字", systemImage: "text.badge.checkmark") { selectParentAction(.correction) }
-                    .disabled(page?.lines.isEmpty != false || recognizing)
+                    .disabled(page?.lines.isEmpty != false || recognizing).accessibilityIdentifier("reader.correction")
                 Button("文字列表", systemImage: "text.alignleft") { selectParentAction(.text) }
                     .disabled(page?.lines.isEmpty != false)
                 Button("书页与书签", systemImage:"bookmark") { selectParentAction(.pages) }
