@@ -56,14 +56,21 @@ final class SpeechVoiceStyleTests: XCTestCase {
     func testChineseEnglishStyleSamplesAndCacheIsolation() async throws {
         let engine = KokoroEngine()
         for (language, text) in [("chinese", "小松鼠，我们一起去森林玩吧！"), ("english", "Hello, little squirrel! Let's play in the forest.")] {
+            let before = await engine.completedInferences
             let natural = try await engine.synthesize(text: text, speed: 0.8, style: .natural)
             let playful = try await engine.synthesize(text: text, speed: 0.8, style: .playful)
             XCTAssertFalse(playful.cached, "Changing style must not replay the old voice from cache.")
             XCTAssertNotEqual(playful.audio.samples, natural.audio.samples)
             XCTAssertEqual(playful.audio.duration, natural.audio.duration, accuracy: 0.15)
+            let inferenceCount = await engine.completedInferences
+            XCTAssertEqual(inferenceCount, before + 1, "Both genuine pitch styles must reuse the exact same raw inference.")
+            let bytes = await engine.cachedAudioBytes
+            XCTAssertLessThanOrEqual(bytes, 12 * 1024 * 1024)
             let cached = try await engine.synthesize(text: text, speed: 0.8, style: .playful)
             XCTAssertTrue(cached.cached)
             XCTAssertEqual(cached.audio.samples, playful.audio.samples)
+            let replayCount = await engine.completedInferences
+            XCTAssertEqual(replayCount, inferenceCount)
             for (name, result) in [("natural", natural), ("playful", playful)] {
                 let wav = result.audio.wavData
                 let duration = try await Task.detached { try AVAudioPlayer(data: wav).duration }.value
@@ -75,5 +82,8 @@ final class SpeechVoiceStyleTests: XCTestCase {
                 print("VOICE_STYLE_METRIC \(language) \(name) generation=\(result.elapsed) duration=\(result.audio.duration)")
             }
         }
+        await engine.releaseResources()
+        let releasedBytes = await engine.cachedAudioBytes
+        XCTAssertEqual(releasedBytes,0)
     }
 }

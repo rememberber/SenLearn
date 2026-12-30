@@ -13,8 +13,10 @@ actor KokoroEngine {
                                 "date-zh.fst", "number-zh.fst", "phone-zh.fst", "dict/jieba.dict.utf8"]
     private let directory: URL?
     private var session: KokoroSession?
-    private var cache: [(key: String, audio: KokoroAudio)] = []
+    private var cache: [(key: String, sourceKey: String, audio: KokoroAudio)] = []
+    private(set) var completedInferences = 0
     private let maximumCacheBytes = 12 * 1_024 * 1_024
+    var cachedAudioBytes: Int { cache.reduce(0) { $0 + $1.audio.samples.count * MemoryLayout<Float>.size } }
 
     init(directory: URL? = Bundle.main.url(forResource: "Kokoro", withExtension: nil)) { self.directory = directory }
 
@@ -34,9 +36,12 @@ actor KokoroEngine {
                 throw EngineError.missingModel
             }
             let speaker = Self.containsChinese(text) ? 3 : 0 // zf_001 / af_maple, pinned v1.1 voice map.
-            let key = "\(speaker)|\(style.rawValue)|\(speed)|\(text)"
+            let sourceKey = "raw|\(speaker)|\(speed)|\(text)"
+            let key = "style|\(style.rawValue)|\(speaker)|\(speed)|\(text)"
             if let index = cache.firstIndex(where: { $0.key == key }) {
-                let hit = cache.remove(at: index); cache.append(hit)
+                let hit = cache.remove(at: index)
+                if let rawIndex = cache.firstIndex(where: { $0.key == sourceKey }) { cache.append(cache.remove(at:rawIndex)) }
+                cache.append(hit)
                 return SynthesizedSpeech(audio: hit.audio, elapsed: Date().timeIntervalSince(started), cached: true)
             }
             if session == nil { session = try KokoroSession(directory: directory) }
@@ -50,18 +55,39 @@ actor KokoroEngine {
             let needsBoundary = isolatedEnglishWord || (normalized != text && text.allSatisfy { $0.isNumber || $0 == "." })
             let inferenceText = needsBoundary ? normalized + "." : normalized
             guard inferenceText.count <= 512 else { throw KokoroError.invalidRequest }
-            let original = try session!.generate(text: inferenceText, speaker: speaker, speed: Float(speed), cancellation: cancellation)
+            // The model may vary prosody/duration across two independent inferences.
+            // Pitch styles must use the same actual source waveform at the same speed.
+            // Share the existing bounded LRU, not an unbounded additional cache.
+            let original: KokoroAudio
+            if let index = cache.firstIndex(where: { $0.key == sourceKey }) {
+                let hit = cache.remove(at:index); cache.append(hit)
+                original = hit.audio
+            } else {
+                original = try session!.generate(text: inferenceText, speaker: speaker, speed: Float(speed), cancellation: cancellation)
+                completedInferences += 1
+            }
             let adjusted = try SpeechPitchProcessor.process(original.samples, sampleRate: original.sampleRate,
                                                            style: style, isCancelled: { cancellation.isCancelled })
             let audio = KokoroAudio(samples: adjusted, sampleRate: original.sampleRate)
             try Task.checkCancellation()
-            let cost = audio.samples.count * MemoryLayout<Float>.size
-            if cost <= maximumCacheBytes {
-                cache.append((key, audio))
-                while cache.reduce(0, { $0 + $1.audio.samples.count * MemoryLayout<Float>.size }) > maximumCacheBytes { cache.removeFirst() }
-            }
+            // Publish cache entries only after the complete styled audio passes cancellation.
+            storeCached(original, key: sourceKey, sourceKey: sourceKey)
+            if cache.contains(where: { $0.key == sourceKey }) { storeCached(audio, key: key, sourceKey: sourceKey) }
             return SynthesizedSpeech(audio: audio, elapsed: Date().timeIntervalSince(started), cached: false)
         } onCancel: { cancellation.cancel() }
+    }
+
+    private func storeCached(_ audio: KokoroAudio, key: String, sourceKey: String) {
+        let cost = audio.samples.count * MemoryLayout<Float>.size
+        guard cost <= maximumCacheBytes else { return }
+        cache.removeAll { $0.key == key }
+        cache.append((key,sourceKey,audio))
+        while cachedAudioBytes > maximumCacheBytes {
+            let oldest = cache.removeFirst()
+            // No styled entry may outlive its underlying waveform, otherwise
+            // another style could silently synthesize a different source.
+            if oldest.key == oldest.sourceKey { cache.removeAll { $0.sourceKey == oldest.sourceKey } }
+        }
     }
 
     func releaseResources() { cache.removeAll(); session = nil }

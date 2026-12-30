@@ -87,6 +87,21 @@ final class ReadingFlowTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "--reset-library"]
         app.launch()
+        // A device-orientation request before launch can leave the iPad app in
+        // its previous landscape interface. Validate the actual window, not the sensor.
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout:10))
+        if window.frame.width >= window.frame.height {
+            XCUIDevice.shared.orientation = .landscapeLeft
+        }
+        XCUIDevice.shared.orientation = .portrait
+        let portraitWindow = NSPredicate { object, _ in
+            guard let window = object as? XCUIElement, window.exists else { return false }
+            return window.frame.height > window.frame.width
+        }
+        expectation(for:portraitWindow,evaluatedWith:window)
+        waitForExpectations(timeout:15)
+        XCTAssertGreaterThan(window.frame.height,window.frame.width)
         let sample = app.buttons["library.sample"]
         for _ in 0..<4 where !sample.isHittable { app.swipeUp() }
         XCTAssertTrue(sample.waitForExistence(timeout: 8))
@@ -100,8 +115,17 @@ final class ReadingFlowTests: XCTestCase {
         let recognitionBudget: TimeInterval = 35
         #endif
         XCTAssertTrue(squirrel.waitForExistence(timeout: recognitionBudget))
+        let readyWord=NSPredicate { object, _ in
+            guard let word=object as? XCUIElement,word.exists,word.isHittable else{return false}
+            let frame=word.frame
+            return frame.width > frame.height && window.frame.contains(frame)
+        }
+        expectation(for:readyWord,evaluatedWith:squirrel)
+        waitForExpectations(timeout:10)
         squirrel.tap()
-        XCTAssertEqual(app.staticTexts["reader.selectedWord"].label, "squirrel")
+        let selected=app.staticTexts["reader.selectedWord"]
+        XCTAssertTrue(selected.waitForExistence(timeout:5),app.debugDescription)
+        XCTAssertEqual(selected.label, "squirrel")
         XCTAssertTrue(app.buttons["reader.replay"].isHittable)
         capture("reader-compact", app)
         // A short word may finish between an accessibility query and tap.
