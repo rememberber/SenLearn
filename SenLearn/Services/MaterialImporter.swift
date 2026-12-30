@@ -217,10 +217,13 @@ actor MaterialImporter {
         guard document.pageCount > 0 else { throw ImportError.emptyPDF }
         guard document.pageCount <= Self.maximumPDFPages else { throw ImportError.tooManyPages }
         var pages: [ImportedPage] = []
+        var wordCount = 0
         await onProgress(0, document.pageCount)
         for index in 0..<document.pageCount {
             try Task.checkCancellation()
-            let page = try renderPDFPage(document, index: index)
+            var page = try renderPDFPage(document, index: index)
+            let words = page.pdfLines.reduce(0) { $0 + $1.words.count }
+            if words > 20_000 - wordCount {page.pdfLines=[]} else {wordCount += words}
             pages.append(page)
             await onProgress(pages.count, document.pageCount)
             try Task.checkCancellation()
@@ -233,13 +236,11 @@ actor MaterialImporter {
                 guard let pdfPage = document.page(at: index), let reference = pdfPage.pageRef else {
                     throw ImportError.invalidPDFPage(index + 1)
                 }
-                let bounds = reference.getBoxRect(.cropBox)
-                guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0 else {
+                guard let geometry = PDFTextLayer.drawingGeometry(reference) else {
                     throw ImportError.invalidPDFPage(index + 1)
                 }
-                let isRotated = abs(reference.rotationAngle % 180) == 90
-                let width = isRotated ? bounds.height : bounds.width
-                let height = isRotated ? bounds.width : bounds.height
+                let width = geometry.width
+                let height = geometry.height
                 let scale = CGFloat(Self.maximumImageDimension) / max(width, height)
                 let size = CGSize(width: max(1, (width * scale).rounded()), height: max(1, (height * scale).rounded()))
                 let image = renderer(size: size).image { context in
@@ -251,10 +252,17 @@ actor MaterialImporter {
                     // CGPDFPage's transform only scales DOWN. Render in page units,
                     // then apply our pixel scale explicitly so small PDFs fill the image.
                     cg.scaleBy(x: size.width / width, y: size.height / height)
-                    cg.concatenate(reference.getDrawingTransform(.cropBox, rect: CGRect(x: 0, y: 0, width: width, height: height), rotate: 0, preserveAspectRatio: true))
+                    cg.concatenate(geometry.transform)
                     cg.drawPDFPage(reference)
                 }
-                return try encodedPage(image)
+                var encoded = try encodedPage(image)
+                encoded.pdfPageIndex = index
+                if let cgImage = image.cgImage,
+                   let lines = try PDFTextLayer.recognize(pdfPage),
+                   PDFTextLayer.visibleInk(lines, in: cgImage) {
+                    encoded.pdfLines = lines
+                }
+                return encoded
             }
     }
 

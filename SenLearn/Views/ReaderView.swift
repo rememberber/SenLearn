@@ -16,7 +16,12 @@ struct ReaderView: View {
     @State private var showingCorrections = false
     @State private var showingParentTools = false
     @State private var parentAction: ParentAction?
-    private enum ParentAction { case append, correction, text, directory, rotate, retry }
+    private enum ParentAction { case append, correction, text, directory, pages, rotate, retry }
+    @State private var showingPages = false
+    @State private var reading: ReadingSequence?
+    @State private var readingMessage: String?
+    @State private var highlightedLine: UUID?
+    @State private var showExplore = true
     @State private var rotatingPage: BookPage?
     @State private var showingText = false
     @State private var confirmingRetry = false
@@ -46,7 +51,7 @@ struct ReaderView: View {
                             thumbnails(book: book).frame(width: 104)
                         }
                         ZStack(alignment: .top) {
-                            WordPageCanvas(page: page, imageURL: library.imageURL(for: page), selectedID: selectedID,
+                            WordPageCanvas(page: page, imageURL: library.imageURL(for: page), selectedID: selectedID, selectedLineID: highlightedLine,
                                            color: UIColor(theme.accent), reduceMotion: appearance.reduceMotion,
                                            choosingAnswer: hunt != nil, onCandidates: choose)
                                 .accessibilityLabel("第 \(book.currentPageIndex + 1) 页，双指缩放书页")
@@ -55,7 +60,7 @@ struct ReaderView: View {
                                     .font(.subheadline).padding(12).background(theme.surface, in: Capsule()).padding(.top, 12)
                             }
                         }
-                        if geometry.size.width > 1000 {
+                        if geometry.size.width > 1000 && showExplore {
                             ScrollView { huntPanel(compact: false) }.frame(width: 250)
                         }
                     }.padding(.horizontal, geometry.size.width > 760 ? 26 : 12).padding(.top, 14)
@@ -67,7 +72,7 @@ struct ReaderView: View {
                         }.padding(12).foregroundStyle(theme.ink)
                     }
                     if !candidates.isEmpty { candidateChooser }
-                    if geometry.size.width <= 1000 {
+                    if geometry.size.width <= 1000 && showExplore {
                         huntPanel(compact: true).padding(.horizontal, 12).padding(.top, 8)
                     }
                     playbackDock(page: page, book: book, narrow: geometry.size.width < 600)
@@ -79,18 +84,42 @@ struct ReaderView: View {
         .foregroundStyle(theme.ink)
         .task(id: page?.imageFilename) { await recognizeCurrentPage() }
         .onChange(of: page?.imageFilename) { _, _ in
-            exitHunt(); selectedID = nil; candidates = []; lastSpokenText = ""
+            if let reading, reading.pageID == page?.id {
+                selectedID=nil; candidates=[]; highlightedLine=nil
+                resumeReadingAfterPageChange()
+            } else { stopReading(); exitHunt(); selectedID=nil; candidates=[]; lastSpokenText="" }
         }
-        .onChange(of: page?.lines) { _, _ in if hunt != nil { exitHunt() } }
+        .onChange(of: page?.lines) { _, _ in
+            if hunt != nil { exitHunt() }
+            if let reading, reading.pageID == page?.id {
+                if reading.waiting { resumeReadingAfterPageChange() } else { stopReading() }
+            }
+        }
+        .onChange(of: page?.recognitionState) { _, state in
+            if reading?.waiting == true && state == .failed {
+                stopReading(); readingMessage="下一页没有识别到文字，可重新识别后再听。"
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { speech.stop(); hunt?.beginListening() }
+            if phase != .active { stopReading(); speech.stop(); hunt?.beginListening() }
+        }
+        .onChange(of: speech.isSpeaking) { _, speaking in
+            if !speaking, let submitted=reading, !submitted.waiting {
+                Task { @MainActor in
+                    await Task.yield()
+                    if let active=reading, active.matches(submitted), !speech.isSpeaking {
+                        reading=nil; highlightedLine=nil
+                    }
+                }
+            }
         }
         .onChange(of: speech.statusMessage) { _, status in
+            if reading != nil, status != nil, !speech.isSpeaking { reading=nil; highlightedLine=nil }
             if hunt?.phase == .listening, status != nil, !speech.isSpeaking {
                 huntMessage = "声音暂不可用，点「再听一次」试试。"
             }
         }
-        .onDisappear { speech.stop() }
+        .onDisappear { stopReading(); speech.stop() }
         .sheet(isPresented: $showingParentTools, onDismiss: applyParentAction) {
             parentToolsSheet
         }
@@ -109,6 +138,9 @@ struct ReaderView: View {
             }
         }
         .sheet(isPresented: $showingText) { textSheet }
+        .sheet(isPresented: $showingPages) {
+            PageDirectoryView(library:library,bookID:bookID,theme:theme,onTurn:turn)
+        }
         .sheet(isPresented: $showingHuntReward, onDismiss: exitHunt) {
             if let hunt {
                 WordHuntRewardView(session: hunt, theme: theme, note: rewardNote, speech: speech) {
@@ -139,8 +171,10 @@ struct ReaderView: View {
             }
             Spacer(minLength: 4)
             if wide {
-                Label("点读", systemImage: "book").font(.subheadline.bold())
-                    .padding(.horizontal, 19).padding(.vertical, 10).background(theme.softAccent, in: Capsule())
+                Button { showExplore.toggle() } label: {
+                    Label(showExplore ? "收起探索" : "探索", systemImage: "leaf").font(.subheadline.bold())
+                        .padding(.horizontal, 12).padding(.vertical, 10).background(theme.softAccent, in: Capsule())
+                }.buttonStyle(.plain).accessibilityIdentifier("reader.explore")
             }
             Button {
                 parentAction = nil
@@ -163,6 +197,7 @@ struct ReaderView: View {
                     .disabled(page?.lines.isEmpty != false || recognizing)
                 Button("文字列表", systemImage: "text.alignleft") { selectParentAction(.text) }
                     .disabled(page?.lines.isEmpty != false)
+                Button("书页与书签", systemImage:"bookmark") { selectParentAction(.pages) }
                 Button(appearance.parentPanel ? "收起页目录" : "显示页目录", systemImage: "sidebar.left") { selectParentAction(.directory) }
                 Button("旋转书页", systemImage: "rotate.right") { selectParentAction(.rotate) }
                     .disabled(recognizing || page == nil).accessibilityIdentifier("reader.rotate")
@@ -185,11 +220,13 @@ struct ReaderView: View {
     private func applyParentAction() {
         guard let action = parentAction else { return }
         parentAction = nil
+        stopReading()
         switch action {
         case .append: exitHunt(); onAppend()
         case .correction: exitHunt(); showingCorrections = true
         case .text: exitHunt(); showingText = true
         case .directory: appearance.parentPanel.toggle()
+        case .pages: exitHunt(); showingPages = true
         case .rotate: exitHunt(); rotatingPage = page
         case .retry: confirmingRetry = true
         }
@@ -205,7 +242,10 @@ struct ReaderView: View {
                             PageThumbnail(url: library.imageURL(for: item)).padding(5)
                                 .frame(width: 96, height: 112).background(.white, in: RoundedRectangle(cornerRadius: 9))
                                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(index == book.currentPageIndex ? theme.accent : theme.accent.opacity(0.1), lineWidth: index == book.currentPageIndex ? 2 : 1))
-                            Text("\(index + 1)").font(.caption.weight(index == book.currentPageIndex ? .bold : .regular))
+                            HStack(spacing:4) {
+                                Text("\(index + 1)").font(.caption.weight(index == book.currentPageIndex ? .bold : .regular))
+                                if (book.bookmarkedPageIDs ?? []).contains(item.id) {Image(systemName:"bookmark.fill").font(.caption2).foregroundStyle(theme.accent)}
+                            }
                         }
                     }.buttonStyle(.plain).accessibilityLabel("第 \(index + 1) 页")
                 }
@@ -235,6 +275,8 @@ struct ReaderView: View {
                 Image(systemName: "hand.tap").foregroundStyle(theme.accent)
                 if hunt?.phase == .listening {
                     Text("听一听，找一找").font(.subheadline).accessibilityIdentifier("hunt.prompt")
+                } else if reading != nil {
+                    Text(reading?.waiting == true ? "正在准备下一页" : "跟着声音读").font(.subheadline).accessibilityIdentifier("reader.reading")
                 } else if let word {
                     Text(word.text).font(.system(narrow ? .title3 : .title2, design: .serif, weight: .semibold)).lineLimit(1)
                         .accessibilityIdentifier("reader.selectedWord")
@@ -247,7 +289,7 @@ struct ReaderView: View {
                     Button { speech.togglePause() } label: {
                         Image(systemName: speech.isPaused ? "play.fill" : "pause.fill").frame(width: 44, height: 44)
                     }.accessibilityLabel(speech.isPaused ? "继续播放" : "暂停")
-                    Button { speech.stop() } label: { Image(systemName: "stop.fill").frame(width: 44, height: 44) }
+                    Button { stopReading(); speech.stop() } label: { Image(systemName: "stop.fill").frame(width: 44, height: 44) }
                         .accessibilityLabel("停止")
                 } else {
                     Menu {
@@ -276,16 +318,24 @@ struct ReaderView: View {
                     else { speak(lastSpokenText) }
                 }.accessibilityIdentifier("reader.replay")
             }
-            HStack(spacing: 14) {
+            HStack(spacing: narrow ? 5 : 14) {
                 Button { turn(to: book.currentPageIndex - 1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
                     .disabled(book.currentPageIndex == 0).accessibilityLabel("上一页").accessibilityIdentifier("reader.previous")
                 Text("\(book.currentPageIndex + 1) / \(book.pages.count)").font(.subheadline).monospacedDigit()
                 Button { turn(to: book.currentPageIndex + 1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
                     .disabled(book.currentPageIndex + 1 >= book.pages.count).accessibilityLabel("下一页").accessibilityIdentifier("reader.next")
                 Spacer()
-                Button { speak(page.text) } label: { Label("听整页", systemImage: "play.circle").font(.subheadline).frame(minHeight: 44) }
+                Button { startReading(continuous:false) } label: { Label("听整页", systemImage: "play.circle").font(.subheadline).frame(minHeight: 44) }
                     .disabled(hunt != nil || page.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button { if reading != nil {stopReading()} else {startReading(continuous:true)} } label: {
+                    Image(systemName: reading != nil ? "stop.circle" : "books.vertical").frame(width:44,height:44)
+                }.disabled(hunt != nil || (reading == nil && page.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty))
+                    .accessibilityLabel(reading != nil ? "停止连续朗读" : "连续朗读").accessibilityIdentifier("reader.continuous")
+                Button {stopReading(); exitHunt(); showingPages=true} label: {
+                    Image(systemName:(book.bookmarkedPageIDs ?? []).contains(page.id) ? "bookmark.fill" : "list.bullet").frame(width:44,height:44)
+                }.accessibilityLabel("书页与书签").accessibilityIdentifier("reader.directory")
             }.foregroundStyle(theme.accent)
+            if let readingMessage { Text(readingMessage).font(.caption).foregroundStyle(theme.ink.opacity(0.7)) }
             if let status = speech.statusMessage {
                 Text(status).font(.caption).foregroundStyle(theme.ink.opacity(0.7)).accessibilityIdentifier("reader.speechStatus")
             }
@@ -320,6 +370,7 @@ struct ReaderView: View {
     }
 
     private func choose(_ words: [RecognizedWord]) {
+        if reading != nil {stopReading()}
         if words.count == 1, let word = words.first { select(word) }
         else { speech.stop(); candidates = words }
     }
@@ -339,19 +390,64 @@ struct ReaderView: View {
         }
         selectedID = word.id; candidates = []; speak(word.text)
     }
-    private func speak(_ text: String) { lastSpokenText = text; speech.speak(text) }
+    private func speak(_ text: String) { if reading != nil {stopReading()}; lastSpokenText = text; speech.speak(text) }
+
+    private func stopReading() {
+        if reading != nil {speech.stop()}
+        reading=nil; highlightedLine=nil; readingMessage=nil
+    }
+
+    private func startReading(continuous: Bool) {
+        guard let page, page.recognitionState == .ready else {return}
+        stopReading(); exitHunt(); selectedID=nil; candidates=[]
+        reading=ReadingSequence(pageID:page.id,continuous:continuous)
+        continueReading()
+    }
+
+    private func resumeReadingAfterPageChange() {
+        // Page identity and lines can change in the same SwiftUI transaction. Wait
+        // until all change observers finish; only the still-waiting run may resume.
+        Task { @MainActor in
+            await Task.yield()
+            if reading?.waiting == true, reading?.pageID == page?.id {continueReading()}
+        }
+    }
+
+    private func continueReading() {
+        guard var run=reading, let page, page.id==run.pageID, let book else {return}
+        if page.recognitionState == .pending {run.waiting=true;reading=run;return}
+        guard page.recognitionState == .ready else {stopReading();return}
+        let lines=page.lines.filter{!$0.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}
+        guard lines.indices.contains(run.lineIndex) else {
+            if run.continuous && book.pages.indices.contains(book.currentPageIndex+1) {
+                let next=book.currentPageIndex+1
+                run.pageID=book.pages[next].id;run.lineIndex=0;run.waiting=true;reading=run;highlightedLine=nil
+                do {try library.setReadingPosition(bookID:bookID,index:next)}
+                catch {stopReading();library.errorMessage=error.localizedDescription}
+            } else {stopReading();readingMessage="这一段读完啦。"}
+            return
+        }
+        run.waiting=false;reading=run
+        let line=lines[run.lineIndex]
+        highlightedLine=line.id;lastSpokenText=line.text
+        speech.speak(line.text) {
+            guard let active=reading,active.matches(run), highlightedLine==line.id else {return}
+            reading?.lineIndex += 1
+            continueReading()
+        }
+    }
 
     private func turn(to index: Int) {
         guard let book, book.pages.indices.contains(index) else { return }
-        exitHunt()
+        stopReading(); exitHunt()
         do { try library.setReadingPosition(bookID: bookID, index: index) }
         catch { library.errorMessage = error.localizedDescription }
     }
 
     private func retryRecognition() {
         guard var page else { return }
-        exitHunt()
-        page.recognitionState = .pending; page.recognitionError = nil
+        stopReading(); exitHunt()
+        page.recognitionState = .pending; page.recognitionError = nil; page.recognitionSource = nil
         page.lines = []; selectedID = nil; lastSpokenText = ""; speech.stop()
         do {
             try library.updatePage(page, in: bookID)
@@ -382,7 +478,7 @@ struct ReaderView: View {
 
     private func startHunt() {
         guard let page, let session = WordHuntSession(page: page) else { return }
-        speech.stop(); selectedID = nil; candidates = []; lastSpokenText = ""
+        stopReading(); speech.stop(); selectedID = nil; candidates = []; lastSpokenText = ""
         hunt = session
         playHuntPrompt()
     }
@@ -415,6 +511,7 @@ struct ReaderView: View {
             try Task.checkCancellation()
             current.lines = lines
             current.recognitionState = lines.isEmpty ? .failed : .ready
+            current.recognitionSource = lines.isEmpty ? nil : .vision
             current.recognitionError = lines.isEmpty ? "没有识别到文字，请重新拍摄清晰、平整的书页。" : nil
             try library.updatePage(current, in: bookID)
         } catch is CancellationError {

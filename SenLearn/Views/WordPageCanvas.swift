@@ -6,6 +6,7 @@ struct WordPageCanvas: UIViewRepresentable {
     var page: BookPage
     var imageURL: URL
     var selectedID: UUID?
+    var selectedLineID: UUID? = nil
     var color: UIColor
     var reduceMotion: Bool = false
     var choosingAnswer: Bool = false
@@ -17,6 +18,7 @@ struct WordPageCanvas: UIViewRepresentable {
         view.surface.onCandidates = onCandidates
         view.surface.words = page.lines.flatMap(\.words)
         view.surface.selectedID = selectedID
+        view.surface.selectedLine = page.lines.first { $0.id == selectedLineID }?.bounds
         view.surface.choosingAnswer = choosingAnswer
         view.surface.selectionColor = color
         view.reduceMotion = reduceMotion
@@ -104,6 +106,7 @@ final class PageSurface: UIView {
     var image: UIImage?
     var words: [RecognizedWord] = []
     var selectedID: UUID?
+    var selectedLine: NormalizedRect?
     var choosingAnswer = false
     var selectionColor: UIColor = .systemGreen
     var onCandidates: (([RecognizedWord]) -> Void)?
@@ -124,8 +127,12 @@ final class PageSurface: UIView {
 
     override func draw(_ rect: CGRect) {
         image?.draw(in: bounds)
-        guard let word = words.first(where: { $0.id == selectedID }) else { return }
-        let target = wordRect(word).insetBy(dx: -3, dy: -3)
+        let target: CGRect
+        if let line=selectedLine {
+            target=CGRect(x:line.x*bounds.width,y:line.y*bounds.height,width:line.width*bounds.width,height:line.height*bounds.height).insetBy(dx:-3,dy:-3)
+        } else if let word = words.first(where: { $0.id == selectedID }) {
+            target=wordRect(word).insetBy(dx: -3, dy: -3)
+        } else {return}
         let path = UIBezierPath(roundedRect: target, cornerRadius: 7)
         selectionColor.withAlphaComponent(0.17).setFill(); path.fill()
         selectionColor.withAlphaComponent(0.8).setStroke(); path.lineWidth = 2; path.stroke()

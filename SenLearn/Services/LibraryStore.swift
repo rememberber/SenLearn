@@ -81,6 +81,7 @@ final class LibraryStore: ObservableObject {
             }
 
             var writtenFiles: [URL] = []
+            let sourceFilename = material.originalData.map { _ in "\(UUID().uuidString).\(sourceExtension(material.originalExtension))" }
             do {
                 for page in material.pages {
                     let filename = "\(UUID().uuidString).\(imageExtension(for: page.imageData))"
@@ -88,14 +89,9 @@ final class LibraryStore: ObservableObject {
                     // Record before writing so partially created files are rolled back too.
                     writtenFiles.append(imageURL)
                     try page.imageData.write(to: imageURL, options: .atomic)
-                    importedBook.pages.append(BookPage(
-                        imageFilename: filename,
-                        pixelWidth: page.pixelWidth,
-                        pixelHeight: page.pixelHeight
-                    ))
+                    importedBook.pages.append(page.storedPage(filename: filename, pdfFilename: sourceFilename))
                 }
-                if let data = material.originalData {
-                    let filename = "\(UUID().uuidString).\(sourceExtension(material.originalExtension))"
+                if let data = material.originalData, let filename = sourceFilename {
                     let sourceURL = sourcesDirectory.appendingPathComponent(filename)
                     writtenFiles.append(sourceURL)
                     try data.write(to: sourceURL, options: .atomic)
@@ -206,7 +202,8 @@ final class LibraryStore: ObservableObject {
             let existingPage = updatedBook.pages[index]
             guard page.imageFilename == existingPage.imageFilename,
                   page.pixelWidth == existingPage.pixelWidth,
-                  page.pixelHeight == existingPage.pixelHeight else {
+                  page.pixelHeight == existingPage.pixelHeight,
+                  page.pdfSource == existingPage.pdfSource else {
                 throw StoreError.invalidImage
             }
             try validate(page)
@@ -229,7 +226,8 @@ final class LibraryStore: ObservableObject {
             let filename = "\(UUID().uuidString).\(imageExtension(for: replacement.imageData))"
             let url = imagesDirectory.appendingPathComponent(filename)
             updatedBook.pages[index] = BookPage(id: expectedPage.id, imageFilename: filename,
-                                               pixelWidth: replacement.pixelWidth, pixelHeight: replacement.pixelHeight)
+                                               pixelWidth: replacement.pixelWidth, pixelHeight: replacement.pixelHeight,
+                                               pdfSource: expectedPage.pdfSource)
             do {
                 try replacement.imageData.write(to: url, options: .atomic)
                 try saveBook(updatedBook)
@@ -251,6 +249,48 @@ final class LibraryStore: ObservableObject {
             updatedBook.lastOpenedAt = Date()
             try saveBook(updatedBook)
             publish(updatedBook)
+        }
+    }
+
+    func toggleBookmark(bookID: UUID, pageID: UUID) throws {
+        try recordingErrors {
+            try requireAvailable()
+            guard var updated = book(id: bookID), updated.pages.contains(where: { $0.id == pageID }) else { throw StoreError.pageNotFound }
+            var marked = updated.bookmarkedPageIDs ?? []
+            if let index = marked.firstIndex(of: pageID) { marked.remove(at: index) } else { marked.append(pageID) }
+            updated.bookmarkedPageIDs = marked
+            try saveBook(updated); publish(updated)
+        }
+    }
+
+    /// Ordering uses exact stable page identities, never current list indices from a stale view.
+    func reorderPages(bookID: UUID, expected: [UUID], ordered: [UUID]) throws {
+        try recordingErrors {
+            try requireAvailable()
+            guard var updated = book(id: bookID), updated.pages.map(\.id) == expected,
+                  Set(ordered).count == ordered.count, Set(ordered) == Set(expected) else { throw StoreError.pageChanged }
+            let activeID = updated.pages[updated.currentPageIndex].id
+            let byID = Dictionary(uniqueKeysWithValues: updated.pages.map { ($0.id,$0) })
+            updated.pages = ordered.compactMap { byID[$0] }
+            updated.currentPageIndex = updated.pages.firstIndex { $0.id == activeID } ?? 0
+            try saveBook(updated); publish(updated)
+        }
+    }
+
+    /// Confirm in the parent page-management UI first. Keep the original PDF even
+    /// when its last imported page is removed, and never delete the sole book page.
+    func deletePage(bookID: UUID, expected: BookPage) throws {
+        try recordingErrors {
+            try requireAvailable()
+            guard var updated = book(id: bookID), updated.pages.count > 1,
+                  let index = updated.pages.firstIndex(where: { $0.id == expected.id }),
+                  updated.pages[index] == expected else { throw StoreError.pageChanged }
+            let activeID = updated.pages[updated.currentPageIndex].id
+            updated.pages.remove(at:index)
+            updated.bookmarkedPageIDs = updated.bookmarkedPageIDs?.filter { $0 != expected.id }
+            updated.currentPageIndex = updated.pages.firstIndex { $0.id == activeID } ?? min(index,updated.pages.count-1)
+            try saveBook(updated); publish(updated)
+            try? FileManager.default.removeItem(at:imageURL(for:expected))
         }
     }
 
@@ -371,7 +411,15 @@ final class LibraryStore: ObservableObject {
                 result.imageFilename = renamed(page.imageFilename, kind: .image)
                 return result
             }
+            let pageMap = Dictionary(uniqueKeysWithValues: zip(original.pages.map(\.id), copy.pages.map(\.id)))
+            copy.bookmarkedPageIDs = original.bookmarkedPageIDs?.compactMap { pageMap[$0] }
             copy.sourceFilenames = original.sourceFilenames.map { renamed($0, kind: .source) }
+            let sourceMap = Dictionary(uniqueKeysWithValues: zip(original.sourceFilenames, copy.sourceFilenames))
+            for index in copy.pages.indices {
+                if let source = copy.pages[index].pdfSource, let filename = sourceMap[source.filename] {
+                    copy.pages[index].pdfSource = PDFPageSource(filename: filename, index: source.index)
+                }
+            }
             try validate(copy)
             copies.append(copy)
         }
@@ -582,7 +630,13 @@ final class LibraryStore: ObservableObject {
               book.pages.indices.contains(book.currentPageIndex),
               Set(book.pages.map(\.id)).count == book.pages.count,
               Set(book.pages.map(\.imageFilename)).count == book.pages.count,
-              book.sourceFilenames.allSatisfy(isGeneratedFilename) else {
+              book.bookmarkedPageIDs.map({ ids in Set(ids).count == ids.count && Set(ids).isSubset(of:Set(book.pages.map(\.id))) }) ?? true,
+              Set(book.sourceFilenames).count == book.sourceFilenames.count,
+              book.sourceFilenames.allSatisfy(isGeneratedFilename),
+              book.pages.allSatisfy({ page in page.pdfSource.map { source in
+                  source.index >= 0 && source.index < MaterialImporter.maximumPDFPages &&
+                  source.filename.lowercased().hasSuffix(".pdf") && book.sourceFilenames.contains(source.filename)
+              } ?? true }) else {
             throw StoreError.invalidStoredData
         }
         for page in book.pages { try validate(page) }

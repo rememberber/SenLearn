@@ -90,6 +90,39 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: unrelated.path))
     }
 
+    func testStableBookmarksAndPageManagementPreserveCurrentPageAndOriginalOnFailure() throws {
+        let root=temporaryRoot()
+        defer {try? FileManager.default.removeItem(at:root)}
+        let store=LibraryStore(rootDirectory:root)
+        var sample=sampleMaterial(pageCount:3)
+        sample.originalData=Data("synthetic original".utf8);sample.originalExtension="pdf"
+        let id=try store.importMaterial(sample)
+        let initial=try XCTUnwrap(store.book(id:id))
+        let pages=initial.pages.map(\.id)
+        try store.setReadingPosition(bookID:id,index:1)
+        try store.toggleBookmark(bookID:id,pageID:pages[1])
+        try store.reorderPages(bookID:id,expected:pages,ordered:[pages[2],pages[0],pages[1]])
+        let reordered=try XCTUnwrap(store.book(id:id))
+        XCTAssertEqual(reordered.currentPageIndex,2)
+        XCTAssertEqual(reordered.bookmarkedPageIDs,[pages[1]])
+        XCTAssertThrowsError(try store.reorderPages(bookID:id,expected:pages,ordered:pages))
+        try executeSQL("CREATE TRIGGER refuse_page_delete BEFORE UPDATE ON books BEGIN SELECT RAISE(ABORT, 'fixture'); END;",root:root)
+        XCTAssertThrowsError(try store.deletePage(bookID:id,expected:reordered.pages[2]))
+        XCTAssertEqual(store.book(id:id),reordered)
+        XCTAssertTrue(FileManager.default.fileExists(atPath:store.imageURL(for:reordered.pages[2]).path))
+        try executeSQL("DROP TRIGGER refuse_page_delete;",root:root)
+        try store.deletePage(bookID:id,expected:reordered.pages[2])
+        let remaining=try XCTUnwrap(store.book(id:id))
+        XCTAssertEqual(remaining.pages.map(\.id),[pages[2],pages[0]])
+        XCTAssertEqual(remaining.currentPageIndex,1)
+        XCTAssertEqual(remaining.bookmarkedPageIDs,[])
+        XCTAssertTrue(FileManager.default.fileExists(atPath:root.appendingPathComponent("Sources").appendingPathComponent(initial.sourceFilenames[0]).path))
+        XCTAssertEqual(LibraryStore(rootDirectory:root).book(id:id),remaining)
+        try store.deletePage(bookID:id,expected:remaining.pages[0])
+        let last=try XCTUnwrap(store.book(id:id)?.pages.first)
+        XCTAssertThrowsError(try store.deletePage(bookID:id,expected:last))
+    }
+
     func testBackupRoundTripCopiesAndRetainsOriginalOnFailedTransaction() async throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -97,6 +130,8 @@ final class LibraryStoreTests: XCTestCase {
         var sample = try backupFixture(pageCount: 2)
         sample.originalData = Data("original synthetic document".utf8)
         sample.originalExtension = "pdf"
+        sample.pages[0].pdfPageIndex = 0
+        sample.pages[1].pdfPageIndex = 1
         let originalID = try store.importMaterial(sample)
         try store.setReadingPosition(bookID: originalID, index: 1)
         var page = try XCTUnwrap(store.book(id: originalID)?.pages.first)
@@ -104,6 +139,7 @@ final class LibraryStoreTests: XCTestCase {
         page.lines = [RecognizedLine(text: "Hcllo", bounds: bounds, words: [.init(text: "Hcllo", bounds: bounds)]).applyingCorrection("Hello")]
         page.recognitionState = .ready
         try store.updatePage(page, in: originalID)
+        try store.toggleBookmark(bookID:originalID,pageID:page.id)
         let original = try XCTUnwrap(store.book(id: originalID))
         let export = try await store.createBackup()
         defer { store.discardBackup(export) }
@@ -123,7 +159,12 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertNotEqual(copy.id, originalID)
         XCTAssertEqual(copy.currentPageIndex, original.currentPageIndex)
         XCTAssertEqual(copy.pages[0].lines, page.lines)
+        XCTAssertEqual(original.pages[0].pdfSource, PDFPageSource(filename: original.sourceFilenames[0], index: 0))
+        XCTAssertEqual(copy.pages[0].pdfSource, PDFPageSource(filename: copy.sourceFilenames[0], index: 0))
+        XCTAssertEqual(copy.pages[1].pdfSource, PDFPageSource(filename: copy.sourceFilenames[0], index: 1))
+        XCTAssertNotEqual(copy.sourceFilenames[0], original.sourceFilenames[0])
         XCTAssertNotEqual(copy.pages[0].id, page.id)
+        XCTAssertEqual(copy.bookmarkedPageIDs,[copy.pages[0].id])
         XCTAssertNotEqual(copy.pages[0].imageFilename, page.imageFilename)
         XCTAssertEqual(try Data(contentsOf: store.imageURL(for: copy.pages[0])), sample.pages[0].imageData)
         XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("Sources").appendingPathComponent(copy.sourceFilenames[0])), sample.originalData)

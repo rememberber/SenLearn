@@ -48,6 +48,15 @@ enum RecognitionState: String, Codable, Sendable {
     case pending, ready, failed
 }
 
+enum RecognitionSource: String, Codable, Sendable {
+    case pdfText, vision
+}
+
+struct PDFPageSource: Codable, Equatable, Sendable {
+    var filename: String
+    var index: Int
+}
+
 struct BookPage: Identifiable, Codable, Equatable, Sendable {
     var id: UUID = UUID()
     var imageFilename: String
@@ -56,6 +65,8 @@ struct BookPage: Identifiable, Codable, Equatable, Sendable {
     var lines: [RecognizedLine] = []
     var recognitionState: RecognitionState = .pending
     var recognitionError: String? = nil
+    var recognitionSource: RecognitionSource? = nil
+    var pdfSource: PDFPageSource? = nil
 
     var text: String { lines.map(\.text).joined(separator: "\n") }
 }
@@ -68,12 +79,22 @@ struct Book: Identifiable, Codable, Equatable, Sendable {
     var currentPageIndex: Int = 0
     var pages: [BookPage]
     var sourceFilenames: [String] = []
+    var bookmarkedPageIDs: [UUID]? = nil
 }
 
 struct ImportedPage: Sendable {
     var imageData: Data
     var pixelWidth: Int
     var pixelHeight: Int
+    var pdfPageIndex: Int? = nil
+    var pdfLines: [RecognizedLine] = []
+
+    func storedPage(filename: String, pdfFilename: String? = nil) -> BookPage {
+        let source = pdfFilename.flatMap { name in pdfPageIndex.map { PDFPageSource(filename: name, index: $0) } }
+        return BookPage(imageFilename: filename, pixelWidth: pixelWidth, pixelHeight: pixelHeight,
+                        lines: pdfLines, recognitionState: pdfLines.isEmpty ? .pending : .ready,
+                        recognitionSource: pdfLines.isEmpty ? nil : .pdfText, pdfSource: source)
+    }
 }
 
 struct ImportedMaterial: Sendable {
@@ -93,6 +114,7 @@ struct StagedMaterial: Sendable {
     var title: String
     private(set) var manifest = Manifest()
     private var pageBytes = 0
+    private var recognizedWordCount = 0
     static let maximumPageBytes = 256 * 1_024 * 1_024
 
     static func create(in root: URL, title: String) throws -> Self {
@@ -112,16 +134,34 @@ struct StagedMaterial: Sendable {
         defer { try? handle.close() }
         try handle.synchronize()
         pageBytes += page.imageData.count
-        manifest.pages.append(BookPage(imageFilename: filename, pixelWidth: page.pixelWidth, pixelHeight: page.pixelHeight))
+        // Keep import metadata bounded as well as encoded page images. Later pages
+        // remain readable with ordinary lazy Vision OCR instead of growing RAM unboundedly.
+        var stored = page.storedPage(filename: filename)
+        let words = stored.lines.reduce(0) { $0 + $1.words.count }
+        if words > 20_000 - recognizedWordCount {
+            stored.lines = []; stored.recognitionState = .pending; stored.recognitionSource = nil
+        } else { recognizedWordCount += words }
+        if let index = page.pdfPageIndex { stored.pdfSource = PDFPageSource(filename: "", index: index) }
+        manifest.pages.append(stored)
     }
     mutating func adoptPDF(at url: URL) throws {
         let name = UUID().uuidString + ".pdf"
         try FileManager.default.moveItem(at: url, to: directory.appendingPathComponent(name))
         manifest.source = name
+        for index in manifest.pages.indices {
+            if let source = manifest.pages[index].pdfSource {
+                manifest.pages[index].pdfSource = PDFPageSource(filename: name, index: source.index)
+            }
+        }
     }
     func writeManifest() throws {
         let url = directory.appendingPathComponent("manifest.json")
-        try JSONEncoder().encode(manifest).write(to: url, options: .atomic)
+        // Crash recovery needs only generated filenames, not reading content.
+        // Preserve the original manifest format but omit large OCR/text payloads.
+        var journal = manifest
+        journal.pages = manifest.pages.map { BookPage(id: $0.id, imageFilename: $0.imageFilename,
+                                                       pixelWidth: $0.pixelWidth, pixelHeight: $0.pixelHeight) }
+        try JSONEncoder().encode(journal).write(to: url, options: .atomic)
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }
         try handle.synchronize()
