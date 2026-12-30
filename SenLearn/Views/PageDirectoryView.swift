@@ -9,15 +9,23 @@ struct PageDirectoryView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var deletion: BookPage?
     @State private var showDelete = false
-    @State private var bookmarksOnly = false
+    @State private var filter = PageDirectoryFilter.all
+    private var bookmarksOnly:Bool { filter == .bookmarks }
     @State private var error: String?
     private var book: Book? { library.book(id:bookID) }
     var body: some View {
         NavigationStack {
             List {
                 if let book {
-                    Toggle("只看书签",isOn:$bookmarksOnly).tint(theme.accent).accessibilityIdentifier("directory.bookmarksOnly")
-                    ForEach(Array(book.pages.enumerated()).filter { !bookmarksOnly || (book.bookmarkedPageIDs ?? []).contains($0.element.id) },id:\.element.id) { index,page in
+                    Section {
+                        Picker("显示书页",selection:$filter) {
+                            Text("全部书页").tag(PageDirectoryFilter.all)
+                            Text("只看书签").tag(PageDirectoryFilter.bookmarks)
+                        }.pickerStyle(.segmented).tint(theme.accent).accessibilityIdentifier("directory.filter")
+                        Text("显示 \(filter.indices(in:book).count) 页").font(.caption)
+                            .foregroundStyle(.secondary).accessibilityIdentifier("directory.visibleCount")
+                    }
+                    ForEach(filter.indices(in:book).map { (index:$0,page:book.pages[$0]) },id:\.page.id) { index,page in
                         HStack(spacing:12) {
                             Button { onTurn(index); dismiss() } label: {
                                 HStack(spacing:12) {

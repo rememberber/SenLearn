@@ -105,6 +105,9 @@ final class LibraryStoreTests: XCTestCase {
         let reordered=try XCTUnwrap(store.book(id:id))
         XCTAssertEqual(reordered.currentPageIndex,2)
         XCTAssertEqual(reordered.bookmarkedPageIDs,[pages[1]])
+        XCTAssertEqual(PageDirectoryFilter.all.indices(in:reordered),[0,1,2])
+        XCTAssertEqual(PageDirectoryFilter.bookmarks.indices(in:reordered),[2],
+                       "Bookmark filtering must preserve the true reordered page index, not the row offset.")
         XCTAssertThrowsError(try store.reorderPages(bookID:id,expected:pages,ordered:pages))
         try executeSQL("CREATE TRIGGER refuse_page_delete BEFORE UPDATE ON books BEGIN SELECT RAISE(ABORT, 'fixture'); END;",root:root)
         XCTAssertThrowsError(try store.deletePage(bookID:id,expected:reordered.pages[2]))
@@ -116,6 +119,8 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertEqual(remaining.pages.map(\.id),[pages[2],pages[0]])
         XCTAssertEqual(remaining.currentPageIndex,1)
         XCTAssertEqual(remaining.bookmarkedPageIDs,[])
+        XCTAssertTrue(PageDirectoryFilter.bookmarks.indices(in:remaining).isEmpty)
+        XCTAssertEqual(PageDirectoryFilter.all.indices(in:remaining),[0,1])
         XCTAssertTrue(FileManager.default.fileExists(atPath:root.appendingPathComponent("Sources").appendingPathComponent(initial.sourceFilenames[0]).path))
         XCTAssertEqual(LibraryStore(rootDirectory:root).book(id:id),remaining)
         try store.deletePage(bookID:id,expected:remaining.pages[0])

@@ -154,6 +154,20 @@ struct ReaderView: View {
         } message: { Text("这会替换本页的识别结果和已校对文字，原始书页保持不变。") }
     }
 
+    /// VoiceOver announces the actual current page orientation and OCR state,
+    /// without changing the visible page counter or relying on test-only state.
+    private var pageAccessibilityState:String {
+        guard let page else {return "未找到书页"}
+        let orientation=page.pixelWidth >= page.pixelHeight ? "横向书页":"纵向书页"
+        let state:String
+        switch page.recognitionState {
+        case .ready:state="已识别"
+        case .pending:state="待识别"
+        case .failed:state="识别未完成"
+        }
+        return orientation+"，"+state
+    }
+
     private func header(wide: Bool) -> some View {
         HStack(spacing: wide ? 20 : 8) {
             if wide { LeafBrand(theme: theme); Divider().frame(height: 28) }
@@ -167,6 +181,7 @@ struct ReaderView: View {
                 if let book {
                     Text("\(book.currentPageIndex + 1) / \(book.pages.count)").font(.caption).foregroundStyle(theme.ink.opacity(0.6))
                         .accessibilityIdentifier("reader.pageCounter")
+                        .accessibilityValue(pageAccessibilityState)
                 }
             }
             Spacer(minLength: 4)

@@ -16,13 +16,16 @@ struct WordPageCanvas: UIViewRepresentable {
 
     func updateUIView(_ view: PageScrollView, context: Context) {
         view.surface.onCandidates = onCandidates
-        view.surface.words = page.lines.flatMap(\.words)
+        view.surface.words = page.recognitionState == .ready ? page.lines.flatMap(\.words) : []
         view.surface.selectedID = selectedID
         view.surface.selectedLine = page.lines.first { $0.id == selectedLineID }?.bounds
         view.surface.choosingAnswer = choosingAnswer
         view.surface.selectionColor = color
         view.reduceMotion = reduceMotion
         if view.pageID != page.id || view.imageURL != imageURL {
+            // A new image is a new coordinate space. Retire old AX targets
+            // before exposing words in the replacement image's fitted layout.
+            view.surface.geometryPending(resetIdentity:true)
             view.imageURL = imageURL
             view.pageID = page.id
             view.surface.image = UIImage(contentsOfFile: imageURL.path)
@@ -65,6 +68,7 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
         super.layoutSubviews()
         guard bounds.width > 0, bounds.height > 0, pageSize.width > 0, pageSize.height > 0 else { return }
         if needsFit || previousSize != bounds.size {
+            surface.geometryPending(resetIdentity:false)
             needsFit = false
             previousSize = bounds.size
             minimumZoomScale = 0.001
@@ -78,10 +82,12 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
             zoomScale = fit
         }
         centerPage()
+        surface.geometryReady = surface.image != nil
+        surface.refreshAccessibility()
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { surface }
-    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerPage() }
+    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerPage();surface.refreshAccessibility() }
 
     private func centerPage() {
         let insetX = max(0, (bounds.width - contentSize.width) / 2)
@@ -111,6 +117,17 @@ final class PageSurface: UIView {
     var selectionColor: UIColor = .systemGreen
     var onCandidates: (([RecognizedWord]) -> Void)?
     private var wordElements: [UUID: WordAccessibilityElement] = [:]
+    var geometryReady = false
+    private var accessibilityGeneration = UUID()
+
+    func geometryPending(resetIdentity:Bool) {
+        geometryReady = false
+        accessibilityElements = []
+        if resetIdentity {
+            accessibilityGeneration = UUID()
+            wordElements.removeAll(keepingCapacity:true)
+        }
+    }
     lazy var tapRecognizer = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
 
     override init(frame: CGRect) {
@@ -144,6 +161,7 @@ final class PageSurface: UIView {
     }
 
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+        guard geometryReady else {return}
         let location = gesture.location(in: self)
         let exact = words.filter { wordRect($0).contains(location) }
         if !exact.isEmpty { onCandidates?(exact); return }
@@ -154,6 +172,8 @@ final class PageSurface: UIView {
     }
 
     func refreshAccessibility() {
+        guard geometryReady else { accessibilityElements=[];return }
+        let generation=accessibilityGeneration
         let currentIDs = Set(words.map(\.id))
         wordElements = wordElements.filter { currentIDs.contains($0.key) }
         accessibilityElements = words.map { word in
@@ -166,7 +186,12 @@ final class PageSurface: UIView {
             element.accessibilityHint = choosingAnswer ? "点两下选择这个词" : "点两下听发音"
             element.accessibilityTraits = word.id == selectedID ? [.button, .selected] : [.button]
             element.accessibilityFrameInContainerSpace = wordRect(word)
-            element.action = { [weak self] in self?.onCandidates?([word]) }
+            element.action = { [weak self] in
+                guard let self,self.geometryReady,self.accessibilityGeneration==generation,
+                      let current=self.words.first(where:{$0.id==word.id}),
+                      let action=self.onCandidates else{return false}
+                action([current]);return true
+            }
             return element
         }
     }
@@ -174,6 +199,6 @@ final class PageSurface: UIView {
 }
 
 final class WordAccessibilityElement: UIAccessibilityElement {
-    var action: (() -> Void)?
-    override func accessibilityActivate() -> Bool { action?(); return true }
+    var action: (() -> Bool)?
+    override func accessibilityActivate() -> Bool { action?() ?? false }
 }

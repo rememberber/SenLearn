@@ -135,6 +135,16 @@ struct Book: Identifiable, Codable, Equatable, Sendable {
     var bookmarkedPageIDs: [UUID]? = nil
 }
 
+/// A real page-directory filter over stable page identities, preserving original indices.
+enum PageDirectoryFilter: String, CaseIterable, Equatable, Sendable {
+    case all, bookmarks
+
+    func indices(in book: Book) -> [Int] {
+        let marked=Set(book.bookmarkedPageIDs ?? [])
+        return book.pages.indices.filter { self == .all || marked.contains(book.pages[$0].id) }
+    }
+}
+
 struct ImportedPage: Sendable {
     var imageData: Data
     var pixelWidth: Int

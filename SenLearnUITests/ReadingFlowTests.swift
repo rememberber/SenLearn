@@ -205,12 +205,19 @@ final class ReadingFlowTests: XCTestCase {
         app.buttons["rotation.right"].tap()
         capture("rotation-preview", app)
         app.buttons["rotation.cancel"].tap()
+        expectation(for:NSPredicate(format:"exists == false"),evaluatedWith:app.buttons["rotation.cancel"])
+        waitForExpectations(timeout:10)
         XCTAssertEqual(app.staticTexts["reader.selectedWord"].label, "squirrel")
         parentTools.tap()
         XCTAssertTrue(rotateAction.waitForExistence(timeout: 5))
         rotateAction.tap()
         app.buttons["rotation.right"].tap()
         app.buttons["rotation.save"].tap()
+        expectation(for:NSPredicate(format:"exists == false"),evaluatedWith:app.buttons["rotation.save"])
+        waitForExpectations(timeout:15)
+        let counter=app.staticTexts["reader.pageCounter"]
+        expectation(for:NSPredicate(format:"value == %@", "纵向书页，已识别"),evaluatedWith:counter)
+        waitForExpectations(timeout:40)
         XCTAssertTrue(app.buttons["reader.more"].waitForExistence(timeout: 15))
         XCTAssertFalse(app.staticTexts["reader.selectedWord"].exists)
         XCTAssertEqual(app.staticTexts["reader.pageCounter"].label, "1 / 2")
@@ -223,7 +230,22 @@ final class ReadingFlowTests: XCTestCase {
         rotate.tap()
         app.buttons["rotation.left"].tap()
         app.buttons["rotation.save"].tap()
+        expectation(for:NSPredicate(format:"exists == false"),evaluatedWith:app.buttons["rotation.save"])
+        waitForExpectations(timeout:15)
+        expectation(for:NSPredicate(format:"value == %@", "横向书页，已识别"),evaluatedWith:counter)
+        waitForExpectations(timeout:40)
         XCTAssertTrue(squirrel.waitForExistence(timeout: 40))
+        // Existence alone can return a still-present vertical OCR target behind
+        // the asynchronously dismissing rotation sheet. Require a real new
+        // horizontal word box that can be tapped without a coordinate workaround.
+        let horizontalHit=NSPredicate { object,_ in
+            guard let element=object as? XCUIElement,element.exists,element.isHittable else{return false}
+            return element.frame.width > element.frame.height
+        }
+        expectation(for:horizontalHit,evaluatedWith:squirrel)
+        waitForExpectations(timeout:10)
+        XCTAssertTrue(squirrel.isHittable)
+        XCTAssertGreaterThan(squirrel.frame.width,squirrel.frame.height)
         squirrel.tap()
         XCTAssertEqual(app.staticTexts["reader.selectedWord"].label, "squirrel")
         capture("reader-after-rotation", app)
@@ -317,9 +339,14 @@ final class ReadingFlowTests: XCTestCase {
         expectation(for:NSPredicate(format:"label == %@", "移除书签"),evaluatedWith:bookmark)
         waitForExpectations(timeout:5)
         XCTAssertEqual(bookmark.label,"移除书签")
-        let only=app.switches["directory.bookmarksOnly"]
-        XCTAssertTrue(only.exists)
+        let only=app.segmentedControls["directory.filter"].buttons["只看书签"]
+        XCTAssertTrue(only.waitForExistence(timeout:5))
+        XCTAssertTrue(only.isHittable)
+        XCTAssertEqual(app.staticTexts["directory.visibleCount"].label,"显示 2 页")
         only.tap()
+        expectation(for:NSPredicate(format:"label == %@", "显示 1 页"),evaluatedWith:app.staticTexts["directory.visibleCount"])
+        waitForExpectations(timeout:5)
+        XCTAssertTrue(app.buttons["directory.page.1"].exists)
         expectation(for:NSPredicate(format:"exists == false"),evaluatedWith:app.buttons["directory.page.2"])
         waitForExpectations(timeout:5)
         XCTAssertFalse(app.buttons["directory.page.2"].exists)

@@ -5,6 +5,37 @@ import UniformTypeIdentifiers
 @testable import SenLearn
 
 final class TextRecognizerTests: XCTestCase {
+    @MainActor
+    func testPageAccessibilityRetiresOldImageTargetsBeforePublishingNewGeometry() throws {
+        let canvas=PageScrollView()
+        canvas.frame=CGRect(x:0,y:0,width:600,height:450)
+        let firstImage=UIGraphicsImageRenderer(size:CGSize(width:1200,height:960)).image {_ in }
+        let secondImage=UIGraphicsImageRenderer(size:CGSize(width:960,height:1200)).image {_ in }
+        let old=RecognizedWord(text:"squirrel",bounds:NormalizedRect(x:0.1,y:0.2,width:0.2,height:0.04))
+        let new=RecognizedWord(text:"squirrel",bounds:NormalizedRect(x:0.1,y:0.2,width:0.04,height:0.2))
+        var selections:[UUID]=[]
+        canvas.surface.onCandidates={selections.append(contentsOf:$0.map(\.id))}
+        canvas.surface.geometryPending(resetIdentity:true)
+        canvas.surface.image=firstImage;canvas.surface.words=[old];canvas.pageSize=firstImage.size
+        canvas.needsFit=true;canvas.layoutSubviews()
+        let first=try XCTUnwrap(canvas.surface.accessibilityElements?.first as? WordAccessibilityElement)
+        XCTAssertTrue(first.accessibilityActivate())
+        XCTAssertEqual(selections,[old.id])
+        canvas.surface.geometryPending(resetIdentity:true)
+        canvas.surface.image=secondImage;canvas.surface.words=[new];canvas.pageSize=secondImage.size
+        canvas.needsFit=true
+        canvas.surface.refreshAccessibility()
+        XCTAssertTrue(canvas.surface.accessibilityElements?.isEmpty ?? true)
+        XCTAssertFalse(first.accessibilityActivate(),"Old image targets cannot activate mid-layout.")
+        canvas.layoutSubviews()
+        let second=try XCTUnwrap(canvas.surface.accessibilityElements?.first as? WordAccessibilityElement)
+        XCTAssertFalse(first === second)
+        XCTAssertFalse(first.accessibilityActivate(),"Retained old accessibility object cannot select a replaced word.")
+        XCTAssertEqual(second.accessibilityFrameInContainerSpace,canvas.surface.wordRect(new))
+        XCTAssertTrue(second.accessibilityActivate())
+        XCTAssertEqual(selections,[old.id,new.id])
+    }
+
     func testVisionCoordinatesConvertToTopLeftAndStayWithinPage() {
         let rect = TextRecognizer.topLeftRect(from: CGRect(x: 0.1, y: 0.6, width: 0.3, height: 0.2))
         XCTAssertEqual(rect.x, 0.1, accuracy: 0.0001)
