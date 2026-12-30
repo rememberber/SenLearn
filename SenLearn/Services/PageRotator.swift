@@ -22,6 +22,6 @@ actor PageRotator {
         try Task.checkCancellation()
         // Lossless output avoids compounding JPEG artifacts when a page is rotated again.
         guard let data = result.pngData() else { throw MaterialImporter.ImportError.encodingFailed }
-        return ImportedPage(imageData: data, pixelWidth: Int(size.width), pixelHeight: Int(size.height))
+        return ImportedPage(imageData: data, pixelWidth: Int(size.width), pixelHeight: Int(size.height), rotationQuarterTurns: turns)
     }
 }

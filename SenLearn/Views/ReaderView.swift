@@ -519,21 +519,24 @@ struct ReaderView: View {
 
     private func recognizeCurrentPage() async {
         guard var current = page, current.recognitionState == .pending else { return }
+        let expected = current
         let generation = UUID(); recognitionGeneration = generation; recognizing = true
         defer { if recognitionGeneration == generation { recognizing = false } }
         do {
-            let lines = try await recognizer.recognize(imageURL: library.imageURL(for: current))
+            let lines = try await recognizer.recognize(imageURL: library.imageURL(for: current), rotation: current.recognitionRotation)
             try Task.checkCancellation()
             current.lines = lines
             current.recognitionState = lines.isEmpty ? .failed : .ready
             current.recognitionSource = lines.isEmpty ? nil : .vision
             current.recognitionError = lines.isEmpty ? "没有识别到文字，请重新拍摄清晰、平整的书页。" : nil
-            try library.updatePage(current, in: bookID)
+            guard recognitionGeneration == generation else { return }
+            try library.updatePage(current, in: bookID, expected: expected)
         } catch is CancellationError {
             // Leave the page pending; returning to it starts a fresh recognition request.
         } catch {
+            guard !Task.isCancelled, recognitionGeneration == generation, page == expected else { return }
             current.recognitionState = .failed; current.recognitionError = error.localizedDescription
-            do { try library.updatePage(current, in: bookID) } catch { library.errorMessage = error.localizedDescription }
+            do { try library.updatePage(current, in: bookID, expected: expected) } catch { library.errorMessage = error.localizedDescription }
         }
     }
 }

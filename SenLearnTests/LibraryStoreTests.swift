@@ -459,6 +459,7 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertEqual(after.pages[1].pixelWidth, 200)
         XCTAssertEqual(after.pages[1].recognitionState, .pending)
         XCTAssertTrue(after.pages[1].lines.isEmpty)
+        XCTAssertNil(after.pages[1].recognitionRotation, "Unrecognized orientation must not be invented.")
         XCTAssertFalse(FileManager.default.fileExists(atPath: oldURL.path))
         XCTAssertEqual(try Data(contentsOf: store.imageURL(for: after.pages[1])), replacement.imageData)
         XCTAssertEqual(LibraryStore(rootDirectory: root).book(id: id), after)

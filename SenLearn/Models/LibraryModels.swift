@@ -110,6 +110,25 @@ struct PDFPageSource: Codable, Equatable, Sendable {
     var index: Int
 }
 
+/// Known rotation from previously recognized horizontal text, not a guessed image direction.
+/// Values describe clockwise rotation of stored pixels relative to the recognized upright page.
+enum RecognitionRotation: Int, Codable, Sendable {
+    case upright = 0, clockwise = 1, upsideDown = 2, counterclockwise = 3
+
+    func adding(_ turns: Int) -> Self {
+        Self(rawValue: ((rawValue + turns) % 4 + 4) % 4)!
+    }
+
+    func mapToStoredPage(_ r: NormalizedRect) -> NormalizedRect {
+        switch self {
+        case .upright: return r
+        case .clockwise: return .init(x:max(0,1-r.y-r.height),y:r.x,width:r.height,height:r.width)
+        case .upsideDown: return .init(x:max(0,1-r.x-r.width),y:max(0,1-r.y-r.height),width:r.width,height:r.height)
+        case .counterclockwise: return .init(x:r.y,y:max(0,1-r.x-r.width),width:r.height,height:r.width)
+        }
+    }
+}
+
 struct BookPage: Identifiable, Codable, Equatable, Sendable {
     var id: UUID = UUID()
     var imageFilename: String
@@ -120,6 +139,28 @@ struct BookPage: Identifiable, Codable, Equatable, Sendable {
     var recognitionError: String? = nil
     var recognitionSource: RecognitionSource? = nil
     var pdfSource: PDFPageSource? = nil
+    var recognitionRotation: RecognitionRotation? = nil
+
+    func recognitionRotation(after turns: Int?) -> RecognitionRotation? {
+        guard let turns else { return nil }
+        if let recognitionRotation { return recognitionRotation.adding(turns) }
+        guard recognitionState == .ready else { return nil }
+        // Require multiple actual, horizontal Latin-text lines with valid word geometry.
+        // This excludes unknown, mixed-direction and manually replaced geometry.
+        let visible = lines.filter { $0.text.unicodeScalars.contains { CharacterSet.letters.contains($0) } }
+        func latinWord(_ word: RecognizedWord) -> Bool {
+            word.text.utf8.filter { (65...90).contains($0) || (97...122).contains($0) }.count >= 3
+        }
+        guard visible.filter({ $0.words.contains(where:latinWord) }).count >= 2,
+              visible.allSatisfy({ line in
+            line.originalText == nil && line.bounds.isUsable
+                && line.bounds.width * Double(pixelWidth) > 2 * line.bounds.height * Double(pixelHeight)
+                && line.words.contains { word in
+                    word.bounds.isUsable && word.bounds.width * Double(pixelWidth) > word.bounds.height * Double(pixelHeight)
+                }
+        }) else { return nil }
+        return RecognitionRotation.upright.adding(turns)
+    }
 
     var text: String { lines.map(\.text).joined(separator: "\n") }
 }
@@ -151,6 +192,7 @@ struct ImportedPage: Sendable {
     var pixelHeight: Int
     var pdfPageIndex: Int? = nil
     var pdfLines: [RecognizedLine] = []
+    var rotationQuarterTurns: Int? = nil
 
     func storedPage(filename: String, pdfFilename: String? = nil) -> BookPage {
         let source = pdfFilename.flatMap { name in pdfPageIndex.map { PDFPageSource(filename: name, index: $0) } }

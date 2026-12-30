@@ -204,7 +204,8 @@ final class LibraryStore: ObservableObject {
             guard page.imageFilename == existingPage.imageFilename,
                   page.pixelWidth == existingPage.pixelWidth,
                   page.pixelHeight == existingPage.pixelHeight,
-                  page.pdfSource == existingPage.pdfSource else {
+                  page.pdfSource == existingPage.pdfSource,
+                  page.recognitionRotation == existingPage.recognitionRotation else {
                 throw StoreError.invalidImage
             }
             try validate(page)
@@ -228,7 +229,7 @@ final class LibraryStore: ObservableObject {
             let url = imagesDirectory.appendingPathComponent(filename)
             updatedBook.pages[index] = BookPage(id: expectedPage.id, imageFilename: filename,
                                                pixelWidth: replacement.pixelWidth, pixelHeight: replacement.pixelHeight,
-                                               pdfSource: expectedPage.pdfSource)
+                                               pdfSource: expectedPage.pdfSource, recognitionRotation: expectedPage.recognitionRotation(after: replacement.rotationQuarterTurns))
             do {
                 try replacement.imageData.write(to: url, options: .atomic)
                 try saveBook(updatedBook)

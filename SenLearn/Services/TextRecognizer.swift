@@ -18,7 +18,7 @@ actor TextRecognizer {
         }
     }
 
-    func recognize(imageURL: URL, region: NormalizedRect? = nil) throws -> [RecognizedLine] {
+    func recognize(imageURL: URL, region: NormalizedRect? = nil, rotation: RecognitionRotation? = nil) throws -> [RecognizedLine] {
         try Task.checkCancellation()
         guard FileManager.default.isReadableFile(atPath: imageURL.path) else { throw RecognitionError.unreadableImage }
         let request = VNRecognizeTextRequest()
@@ -32,6 +32,14 @@ actor TextRecognizer {
         request.usesLanguageCorrection = true
         // Cropping is explicit rather than relying on Vision ROI coordinate
         // conventions. Remap from the real integer pixel crop to the original page.
+        let effectiveRotation = region == nil ? (rotation ?? .upright) : .upright
+        let orientation: CGImagePropertyOrientation
+        switch effectiveRotation {
+        case .upright: orientation = .up
+        case .clockwise: orientation = .left
+        case .upsideDown: orientation = .down
+        case .counterclockwise: orientation = .right
+        }
         let handler: VNImageRequestHandler
         var actualRegion: NormalizedRect?
         if let region {
@@ -47,7 +55,7 @@ actor TextRecognizer {
                                           width:pixels.width/full.width,height:pixels.height/full.height)
             handler = VNImageRequestHandler(cgImage: cropped, orientation: .up)
         } else {
-            handler = VNImageRequestHandler(url: imageURL, orientation: .up)
+            handler = VNImageRequestHandler(url: imageURL, orientation: orientation)
         }
         try handler.perform([request])
         try Task.checkCancellation()
@@ -72,7 +80,16 @@ actor TextRecognizer {
             return RecognizedLine(text: candidate.string, bounds: pageRect(observation.boundingBox), words: words,
                                   confidence: Double(candidate.confidence))
         }
-        return Self.readingOrder(lines)
+        return Self.readingOrder(lines).map { line in
+            var result = line
+            result.bounds = effectiveRotation.mapToStoredPage(line.bounds)
+            result.words = line.words.map { word in
+                var mapped = word
+                mapped.bounds = effectiveRotation.mapToStoredPage(word.bounds)
+                return mapped
+            }
+            return result
+        }
     }
 
     nonisolated static func topLeftRect(from visionRect: CGRect) -> NormalizedRect {
