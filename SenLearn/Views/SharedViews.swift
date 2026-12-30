@@ -40,14 +40,27 @@ struct RoundTool: View {
 
 struct PageThumbnail: View {
     let url: URL
+    var maxPixel = 320
+    @State private var thumbnail: PageThumbnailImage?
+
     var body: some View {
         Group {
-            if let image = UIImage(contentsOfFile: url.path) {
-                Image(uiImage: image).resizable().scaledToFit()
+            if let thumbnail {
+                Image(decorative: thumbnail.image, scale: 1, orientation: .up).resizable().scaledToFit()
             } else {
                 Image(systemName: "doc.richtext").resizable().scaledToFit().padding(30)
                     .foregroundStyle(.secondary)
             }
+        }
+        .task(id: "\(url.path)|\(maxPixel)") {
+            thumbnail = nil
+            do {
+                let value = try await ThumbnailLoader.shared.load(url: url, maximumPixel: maxPixel)
+                try Task.checkCancellation()
+                thumbnail = value
+            } catch is CancellationError {
+                // Do not apply a thumbnail belonging to a previous book or page.
+            } catch { thumbnail = nil }
         }
     }
 }

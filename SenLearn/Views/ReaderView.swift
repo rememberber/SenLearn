@@ -158,7 +158,7 @@ struct ReaderView: View {
 
     private func thumbnails(book: Book) -> some View {
         ScrollView {
-            VStack(spacing: 18) {
+            LazyVStack(spacing: 18) {
                 Text("页 目 录").font(.caption).foregroundStyle(theme.ink.opacity(0.5)).padding(.top, 12)
                 ForEach(Array(book.pages.enumerated()), id: \.element.id) { index, item in
                     Button { turn(to: index) } label: {

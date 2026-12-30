@@ -6,7 +6,7 @@
 
 声音风格默认「童趣女声」：在原女声基础上，用 AVAudioUnitTimePitch 离线提高 3 个半音，语速保持独立；「清亮女声」提高 1.5 个半音，「自然女声」保留原始 PCM。它是童趣效果处理，不是新增的真实儿童录音音色。设置中的风格与语速各自保存，可中英文试听比较。处理在推理 actor 上完成，检查取消并保留尾音；缓存键包含风格，切换风格会停止旧播放。
 
-仓库中的 `Packages/KokoroRuntime` 封装 sherpa-onnx 1.13.8 C API，链接固定 SHA-256 的 iOS 静态 XCFramework 与 ONNX Runtime 1.28.1。包括 arm64 真机及 arm64/x86_64 模拟器。
+仓库中的 `Packages/KokoroRuntime` 封装 sherpa-onnx 2.0.4 C API，链接固定 SHA-256 的 iOS 静态 XCFramework 与 ONNX Runtime 1.28.2。包括 arm64 真机及 arm64/x86_64 模拟器。
 
 第一次获取仓库时运行：
 
@@ -14,9 +14,9 @@
 python3 scripts/prepare_kokoro.py
 ```
 
-准备脚本需要构建机联网，下载约 196 MB 压缩文件，逐项校验后解压。模型工作目录约 206 MB，运行库目录约 194 MB。模型和运行库由 `.gitignore` 排除，固定版本、下载来源、校验值和声音映射由 `Models/kokoro.lock.json` 跟踪。当前 Mac 已完成准备。重新安装应用时模型随包安装，不需要首次启动后下载。
+准备脚本需要构建机联网，下载约 206 MB 压缩文件，逐项校验后解压。模型工作目录约 188 MiB，运行库目录约 220 MiB。模型和运行库由 `.gitignore` 排除，固定版本、下载来源、校验值和声音映射由 `Models/kokoro.lock.json` 跟踪。当前 Mac 已完成准备。重新安装应用时模型随包安装，不需要首次启动后下载。
 
-在 Xcode 打开工程并运行即可。项目已链接本地 Swift 包，以保留文件夹结构的资源方式复制 `Models/Kokoro`，保证中文字典、eSpeak 数据和 FST 规则能定位。缺少模型时显示明确错误，不使用系统声音或云端伪装成功。
+在 Xcode 打开工程并运行即可。项目已链接本地 Swift 包，以保留文件夹结构的资源方式复制 `Models/Kokoro`，保证中英文字典和 FST 规则能定位，不再配置 eSpeak 数据目录。缺少模型时显示明确错误，不使用系统声音或云端伪装成功。
 
 ## 播放行为
 
@@ -54,7 +54,7 @@ python3 scripts/prepare_kokoro.py
 
 上游中文词典的罕见字「呣」带有词表未覆盖的 `❓` 发音标记，初始化日志会记录未知 token。常用样例通过波形测试，但罕见字、教材专名和长混合句仍需人工听读。
 
-下一次设备验收：开启飞行模式并关闭 Wi-Fi，结束 App 后冷启动，分别试听中英文、点词／读整句／重听；如需验证首次安装无网络，先完成 Xcode 安装，再在首次打开前断网。记录可用性、音质和实际等待，避免把联网设备上的测试算作飞行模式通过。
+历史曾计划飞行模式验证；2026-12-30 按用户确认取消该专项，保留端侧离线原则以及冷启动、语言混合、播放与内存实际验收。
 
 ## 2026-10-11 童趣女声验证
 
@@ -66,9 +66,13 @@ python3 scripts/prepare_kokoro.py
 ## 来源与许可
 
 - [Kokoro 1.1-zh 模型卡](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)：Apache 2.0。
-- [sherpa-onnx 模型说明](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/kokoro.html)及[固定运行库版本](https://github.com/k2-fsa/sherpa-onnx/tree/v1.13.8)：Apache 2.0。
-- [ONNX Runtime](https://github.com/microsoft/onnxruntime)：MIT；[iOS 编译包](https://github.com/csukuangfj/onnxruntime-libs/releases/tag/v1.28.1)。
-- [eSpeak NG](https://github.com/espeak-ng/espeak-ng/blob/master/COPYING)：GPLv3 或更新版本。[上游 iOS 构建脚本](https://github.com/k2-fsa/sherpa-onnx/blob/v1.13.8/build-ios.sh)明确合入 `libespeak-ng.a`，不是只有 Apache 的模型权重。
-- [piper-phonemize](https://github.com/rhasspy/piper-phonemize)：MIT；[cppjieba](https://github.com/yanyiwu/cppjieba)：MIT。
+- [sherpa-onnx 模型说明](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/kokoro.html)及[固定运行库版本](https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.4)：Apache 2.0。
+- [ONNX Runtime](https://github.com/microsoft/onnxruntime)：MIT；[iOS 编译包](https://github.com/csukuangfj/onnxruntime-libs/releases/tag/v1.28.2)。
+- 历史基线 1.13.8：[eSpeak NG](https://github.com/espeak-ng/espeak-ng/blob/master/COPYING)：GPLv3 或更新版本。[上游 iOS 构建脚本](https://github.com/k2-fsa/sherpa-onnx/blob/v1.13.8/build-ios.sh)明确合入 `libespeak-ng.a`，不是只有 Apache 的模型权重。
+- 历史基线：[piper-phonemize](https://github.com/rhasspy/piper-phonemize)：MIT。当前候选 [cppjieba](https://github.com/yanyiwu/cppjieba)：MIT。
 
-对应许可全文随应用打包，在「设置 → 开源组件与许可」可查看；原模型包的许可和来源文件保持在模型资源内。本次为开发／真机验证集成，正式公开分发前仍需确定包含 GPLv3 发音组件的分发许可方案；当前没有替用户决定 SenLearn 的项目许可证。
+对应许可全文随应用打包，在「设置 → 开源组件与许可」可查看；原模型包的许可和来源文件保持在模型资源内。本次为开发／真机验证集成，旧运行库曾包含 GPLv3 发音组件；新候选移除了该内置依赖及数据，正式分发前仍需复核其余依赖、模型和词典的完整来源许可；当前没有替用户决定 SenLearn 的项目许可证。
+
+## 2026-12-30 候选迁移
+
+三个官方归档 SHA-256 和字节数已固定并验证，离线准备流程成功。Sherpa iOS arm64 旧二进制实际有 62 个 `espeak_` 导出，新二进制 0；上游移除记录 [#4055](https://github.com/k2-fsa/sherpa-onnx/pull/4055)。新版模型和中文词典内容变化；`voices.bin`（SHA256 e64a5a581d8c2a350d848f51c3121657cd83aa07ed6109172177345874a7244c）、tokens.txt 和英文词典逐字节一致，因此保留原有声音映射；真实推理与低内存设备尚待验收。旧 GPL/MIT 许可文本留存源码，候选不使用相关运行时组件。

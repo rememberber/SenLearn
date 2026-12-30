@@ -1,0 +1,51 @@
+name: SenLearn iOS candidate checks
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/senlearn-roadmap, dev]
+    paths: ['SenLearn/**', 'SenLearnTests/**', 'SenLearnUITests/**', 'Models/kokoro.lock.json', 'Packages/KokoroRuntime/**', 'SenLearn.xcodeproj/**', 'Config/**', 'scripts/**', '.github/workflows/ios-candidate.yml']
+  pull_request:
+    paths: ['SenLearn/**', 'SenLearnTests/**', 'SenLearnUITests/**', 'Models/kokoro.lock.json', 'Packages/KokoroRuntime/**', 'SenLearn.xcodeproj/**', 'Config/**', 'scripts/**', '.github/workflows/ios-candidate.yml']
+permissions:
+  contents: read
+concurrency:
+  group: senlearn-ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  simulator:
+    name: Actual simulator (${{ matrix.device }})
+    runs-on: macos-15
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [ipad, iphone]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify Xcode and pinned build assets
+        run: |
+          xcodebuild -version
+          python3 scripts/prepare_kokoro.py
+      - name: Select existing supported ordinary simulator
+        id: device
+        env:
+          DEVICE_CLASS: ${{ matrix.device }}
+        run: |
+          xcrun simctl list devices available -j > "${RUNNER_TEMP}/senlearn-devices.json"
+          python3 scripts/select_ci_device.py "${RUNNER_TEMP}/senlearn-devices.json" "$DEVICE_CLASS" >> "$GITHUB_OUTPUT"
+      - name: Compile and execute actual tests without signing
+        run: |
+          xcodebuild -project SenLearn.xcodeproj -scheme SenLearn -configuration Debug \
+            -destination 'platform=iOS Simulator,id=${{ steps.device.outputs.udid }}' \
+            -derivedDataPath "${RUNNER_TEMP}/SenLearn-DD" \
+            -resultBundlePath "${RUNNER_TEMP}/SenLearn-${{ matrix.device }}.xcresult" \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
+      - name: Upload actual test result bundle
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: SenLearn-${{ matrix.device }}-${{ github.sha }}
+          path: ${{ runner.temp }}/SenLearn-${{ matrix.device }}.xcresult
+          if-no-files-found: warn

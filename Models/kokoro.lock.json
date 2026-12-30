@@ -1,33 +1,67 @@
 {
   "model": "Kokoro-82M-v1.1-zh-int8",
-  "runtime": { "sherpaOnnx": "1.13.8", "onnxRuntime": "1.28.1", "provider": "cpu", "threads": 2 },
-  "voices": { "english": { "id": 0, "name": "af_maple" }, "chinese": { "id": 3, "name": "zf_001" } },
+  "runtime": {
+    "sherpaOnnx": "2.0.4",
+    "onnxRuntime": "1.28.2",
+    "provider": "cpu",
+    "threads": 2,
+    "frontend": "lexicon"
+  },
+  "voices": {
+    "english": {
+      "id": 0,
+      "name": "af_maple"
+    },
+    "chinese": {
+      "id": 3,
+      "name": "zf_001"
+    }
+  },
   "voiceMapSource": "https://github.com/k2-fsa/sherpa-onnx/blob/v1.13.8/scripts/kokoro/v1.1-zh/generate_voices_bin.py",
-  "requiredFiles": ["model.int8.onnx", "voices.bin", "tokens.txt", "lexicon-us-en.txt", "lexicon-zh.txt", "date-zh.fst", "number-zh.fst", "phone-zh.fst", "dict/jieba.dict.utf8", "espeak-ng-data/phontab"],
+  "requiredFiles": [
+    "model.int8.onnx",
+    "voices.bin",
+    "tokens.txt",
+    "lexicon-us-en.txt",
+    "lexicon-zh.txt",
+    "date-zh.fst",
+    "number-zh.fst",
+    "phone-zh.fst",
+    "dict/jieba.dict.utf8"
+  ],
   "assets": [
     {
       "name": "kokoro-model",
-      "archive": "model.tar.bz2",
+      "archive": "kokoro-int8-multi-lang-v1_1.tar.bz2",
       "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2",
-      "sha256": "a1e94694776049035c4f2c6529f003aaece993c76aae9a78995831c3c4dcafc6",
+      "sha256": "6ea79a9e7384721688b715d0fd4075a057559ca98e82b17760ead993918c777c",
       "extractedPath": "kokoro-int8-multi-lang-v1_1",
-      "destination": "Models/Kokoro"
+      "destination": "Models/Kokoro",
+      "size": 147082503
     },
     {
       "name": "sherpa-ios",
-      "archive": "sherpa.zip",
-      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/xcframework/sherpa-onnx-v1.13.8-ios-static.xcframework.zip",
-      "sha256": "6b8e769cb153343270fdccbe92e3b3db0d1c421d67fa0989ab01fdf5b2fcf2de",
+      "archive": "sherpa-onnx-v2.0.4-ios-static.xcframework.zip",
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/xcframework/sherpa-onnx-v2.0.4-ios-static.xcframework.zip",
+      "sha256": "4a4e58ea56acfb240003cb2fcf15c88117b3afbc75e779ab7fa12c7a005c8979",
       "extractedPath": "sherpa-onnx.xcframework",
-      "destination": "Packages/KokoroRuntime/Frameworks/sherpa-onnx.xcframework"
+      "destination": "Packages/KokoroRuntime/Frameworks/sherpa-onnx.xcframework",
+      "size": 24640069
     },
     {
       "name": "onnx-ios",
-      "archive": "ort.zip",
-      "url": "https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.28.1/onnxruntime-ios-static-xcframework-1.28.1.xcframework.zip",
-      "sha256": "992d8a0cc6014cccc3a7815c36bbff5e5a06833ea2c4d47dd43ef071f639cf9d",
+      "archive": "onnxruntime-ios-static-xcframework-1.28.2.xcframework.zip",
+      "url": "https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.28.2/onnxruntime-ios-static-xcframework-1.28.2.xcframework.zip",
+      "sha256": "2c2299acbb461d26d4bac4bc85985d40e7c7177ed6072703ae0846d88b0b4599",
       "extractedPath": "onnxruntime.xcframework",
-      "destination": "Packages/KokoroRuntime/Frameworks/onnxruntime.xcframework"
+      "destination": "Packages/KokoroRuntime/Frameworks/onnxruntime.xcframework",
+      "size": 33821118
     }
+  ],
+  "provenance": [
+    "https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.4/Package.swift",
+    "https://github.com/k2-fsa/sherpa-onnx/releases/tag/xcframework",
+    "https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models",
+    "https://github.com/csukuangfj/onnxruntime-libs/releases/tag/v1.28.2"
   ]
 }

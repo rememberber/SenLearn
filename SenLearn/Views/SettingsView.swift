@@ -1,9 +1,11 @@
 import SwiftUI
 
 struct SettingsView: View {
+    @ObservedObject var library: LibraryStore
     @ObservedObject var appearance: AppearanceSettings
     @ObservedObject var speech: SpeechPlayer
     @State private var showingLicenses = false
+    @State private var showingBackup = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
@@ -17,6 +19,7 @@ struct SettingsView: View {
                     themeSection
                     readingSection
                     soundSection
+                    backupSection
                 }
                 .frame(maxWidth: 760)
                 .padding(24)
@@ -38,6 +41,7 @@ struct SettingsView: View {
             }
         }
         .sheet(isPresented: $showingLicenses) { SpeechLicensesView() }
+        .sheet(isPresented: $showingBackup) { LibraryBackupView(library: library, theme: theme) }
         .tint(theme.accent)
         .preferredColorScheme(theme == .night ? .dark : .light)
     }
@@ -180,6 +184,23 @@ struct SettingsView: View {
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.radius))
+        }
+    }
+
+    private var backupSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            sectionHeading("本机资料与备份", icon: "externaldrive")
+            VStack(alignment: .leading, spacing: 10) {
+                Text("保存原书页、导入文件、文字识别结果、校对和阅读位置。")
+                    .font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                Text("备份不含密码或云端账号；默认仅保存在本机。恢复会新增副本，不覆盖现有书架。")
+                    .font(.footnote).foregroundStyle(theme.ink.opacity(0.7)).fixedSize(horizontal: false, vertical: true)
+                Button("管理书架备份") { showingBackup = true }
+                    .buttonStyle(SoftButtonStyle(theme: theme))
+                    .disabled(!library.isAvailable)
+                    .accessibilityIdentifier("settings.libraryBackup")
+            }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.surface, in: RoundedRectangle(cornerRadius: theme.radius))
         }
     }
 

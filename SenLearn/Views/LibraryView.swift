@@ -111,7 +111,7 @@ struct LibraryView: View {
             VStack(alignment: .leading, spacing: 13) {
                 ZStack {
                     Color.white
-                    if let page = book.pages.first { PageThumbnail(url: library.imageURL(for: page)).padding(8) }
+                    if let page = book.pages.first { PageThumbnail(url: library.imageURL(for: page), maxPixel: 640).padding(8) }
                 }.frame(height: 190).clipShape(RoundedRectangle(cornerRadius: 14))
                 Text(book.title).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
                 HStack {

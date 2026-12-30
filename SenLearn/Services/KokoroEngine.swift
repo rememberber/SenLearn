@@ -10,7 +10,7 @@ struct SynthesizedSpeech: Sendable {
 
 actor KokoroEngine {
     static let requiredFiles = ["model.int8.onnx", "voices.bin", "tokens.txt", "lexicon-us-en.txt", "lexicon-zh.txt",
-                                "date-zh.fst", "number-zh.fst", "phone-zh.fst", "dict/jieba.dict.utf8", "espeak-ng-data/phontab"]
+                                "date-zh.fst", "number-zh.fst", "phone-zh.fst", "dict/jieba.dict.utf8"]
     private let directory: URL?
     private var session: KokoroSession?
     private var cache: [(key: String, audio: KokoroAudio)] = []
@@ -43,10 +43,13 @@ actor KokoroEngine {
             try Task.checkCancellation()
             // Give isolated English words an explicit sentence boundary. Short
             // prompts such as "seed" can otherwise produce an empty waveform.
-            let isolatedEnglishWord = text.unicodeScalars.allSatisfy {
+            let normalized = Self.containsChinese(text) ? text : KokoroTextNormalization.englishNumbers(text)
+            let isolatedEnglishWord = normalized.unicodeScalars.allSatisfy {
                 (65...90).contains($0.value) || (97...122).contains($0.value) || $0 == "'" || $0 == "-"
             }
-            let inferenceText = isolatedEnglishWord ? text + "." : text
+            let needsBoundary = isolatedEnglishWord || (normalized != text && text.allSatisfy { $0.isNumber || $0 == "." })
+            let inferenceText = needsBoundary ? normalized + "." : normalized
+            guard inferenceText.count <= 512 else { throw KokoroError.invalidRequest }
             let original = try session!.generate(text: inferenceText, speaker: speaker, speed: Float(speed), cancellation: cancellation)
             let adjusted = try SpeechPitchProcessor.process(original.samples, sampleRate: original.sampleRate,
                                                            style: style, isCancelled: { cancellation.isCancelled })

@@ -1,5 +1,7 @@
 import Foundation
 import SQLite3
+import CoreGraphics
+import ImageIO
 import XCTest
 @testable import SenLearn
 
@@ -54,6 +56,163 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertEqual(appended.pages.count, 4)
         XCTAssertEqual(Set(appended.pages.map(\.imageFilename)).count, 4)
         XCTAssertEqual(LibraryStore(rootDirectory: root).book(id: id), appended)
+    }
+
+    func testStagedCommitAndInterruptedImportRecovery() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootDirectory: root)
+        let pdf = try SampleMaterial.makePDF()
+        defer { try? FileManager.default.removeItem(at: pdf) }
+        let original = try Data(contentsOf: pdf)
+        let importer = MaterialImporter()
+        let staged = try await importer.stageFile(at: pdf, in: store.stagingDirectory)
+        XCTAssertFalse(staged.manifest.pages.isEmpty)
+        XCTAssertTrue(store.books.isEmpty)
+        let id = try store.commitStaged(staged)
+        let book = try XCTUnwrap(store.book(id: id))
+        let filename = try XCTUnwrap(book.sourceFilenames.first)
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("Sources").appendingPathComponent(filename)), original)
+        // Simulate a crash after one image rename but before the metadata commit.
+        var pending = try StagedMaterial.create(in: store.stagingDirectory, title: "interrupted")
+        try pending.add(sampleMaterial().pages[0])
+        try pending.writeManifest()
+        let orphan = try XCTUnwrap(pending.manifest.pages.first)
+        try FileManager.default.moveItem(at: pending.directory.appendingPathComponent(orphan.imageFilename), to: store.imageURL(for: orphan))
+        let unrelated = store.stagingDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: unrelated, withIntermediateDirectories: false)
+        let reopened = LibraryStore(rootDirectory: root)
+        XCTAssertEqual(reopened.book(id: id), book)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: reopened.imageURL(for: book.pages[0]).path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: reopened.imageURL(for: orphan).path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staged.directory.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pending.directory.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unrelated.path))
+    }
+
+    func testBackupRoundTripCopiesAndRetainsOriginalOnFailedTransaction() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootDirectory: root)
+        var sample = try backupFixture(pageCount: 2)
+        sample.originalData = Data("original synthetic document".utf8)
+        sample.originalExtension = "pdf"
+        let originalID = try store.importMaterial(sample)
+        try store.setReadingPosition(bookID: originalID, index: 1)
+        var page = try XCTUnwrap(store.book(id: originalID)?.pages.first)
+        let bounds = NormalizedRect(x: 0.1, y: 0.2, width: 0.3, height: 0.1)
+        page.lines = [RecognizedLine(text: "Hcllo", bounds: bounds, words: [.init(text: "Hcllo", bounds: bounds)]).applyingCorrection("Hello")]
+        page.recognitionState = .ready
+        try store.updatePage(page, in: originalID)
+        let original = try XCTUnwrap(store.book(id: originalID))
+        let export = try await store.createBackup()
+        defer { store.discardBackup(export) }
+        XCTAssertEqual(export.manifest.books, [original])
+        // A second preview independent of the first tests the actual atomic commit failure boundary.
+        let failed = try await store.previewBackup(export.file)
+        try executeSQL("CREATE TRIGGER refuse_copy BEFORE INSERT ON books BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END;", root: root)
+        XCTAssertThrowsError(try store.restoreAsCopies(failed))
+        XCTAssertEqual(store.books, [original])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Images").path).count, 2)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Sources").path).count, 1)
+        try executeSQL("DROP TRIGGER refuse_copy;", root: root)
+        let preview = try await store.previewBackup(export.file)
+        XCTAssertEqual(preview.recovery.manifest.books, [original])
+        let ids = try store.restoreAsCopies(preview)
+        let copy = try XCTUnwrap(store.book(id: XCTUnwrap(ids.first)))
+        XCTAssertNotEqual(copy.id, originalID)
+        XCTAssertEqual(copy.currentPageIndex, original.currentPageIndex)
+        XCTAssertEqual(copy.pages[0].lines, page.lines)
+        XCTAssertNotEqual(copy.pages[0].id, page.id)
+        XCTAssertNotEqual(copy.pages[0].imageFilename, page.imageFilename)
+        XCTAssertEqual(try Data(contentsOf: store.imageURL(for: copy.pages[0])), sample.pages[0].imageData)
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("Sources").appendingPathComponent(copy.sourceFilenames[0])), sample.originalData)
+        XCTAssertEqual(store.book(id: originalID), original)
+        XCTAssertEqual(Set(LibraryStore(rootDirectory: root).books.map(\.id)), Set([originalID, copy.id]))
+    }
+
+    func testBackupTamperAndCancelledCopyLeaveShelfUntouched() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootDirectory: root)
+        let id = try store.importMaterial(backupFixture())
+        let saved = try XCTUnwrap(store.book(id: id))
+        let export = try await store.createBackup()
+        defer { store.discardBackup(export) }
+        var bytes = try Data(contentsOf: export.file)
+        bytes[bytes.count - 1] ^= 0x01
+        let bad = root.appendingPathComponent("tampered.senlearnbackup")
+        try bytes.write(to: bad)
+        do {
+            _ = try await store.previewBackup(bad)
+            XCTFail("Tampered archive was accepted")
+        } catch {}
+        XCTAssertEqual(store.books, [saved])
+        let preview = try await store.previewBackup(export.file)
+        let cancelled = Task { @MainActor in
+            try store.restoreAsCopies(preview)
+        }
+        cancelled.cancel()
+        do {
+            _ = try await cancelled.value
+            XCTFail("Cancelled restore committed")
+        } catch is CancellationError {}
+        store.discardBackup(preview)
+        XCTAssertEqual(store.books, [saved])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Images").path).count, 1)
+    }
+
+    func testBackupRejectsImageGeometryMismatchEvenWithValidChecksum() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootDirectory: root)
+        var fixture = try backupFixture()
+        fixture.pages[0].pixelWidth = 101 // Declared dimensions differ from actual PNG.
+        let id = try store.importMaterial(fixture)
+        let saved = try XCTUnwrap(store.book(id: id))
+        let export = try await store.createBackup()
+        defer { store.discardBackup(export) }
+        do {
+            _ = try await store.previewBackup(export.file)
+            XCTFail("Incorrect embedded geometry accepted")
+        } catch {}
+        XCTAssertEqual(store.books, [saved])
+    }
+
+    func testInterruptedBackupRecoveryOnlyRemovesOwnedUnreferencedFiles() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootDirectory: root)
+        let id = try store.importMaterial(backupFixture())
+        let saved = try XCTUnwrap(store.book(id: id))
+        let export = try await store.createBackup()
+        let preview = try await store.previewBackup(export.file)
+        let originalName = saved.pages[0].imageFilename
+        let replacement = UUID().uuidString + ".png"
+        let journal: [[String:String]] = [["kind":"image","original":originalName,"replacement":replacement]]
+        try JSONSerialization.data(withJSONObject:journal).write(to:preview.workspace.appendingPathComponent("restore.json"))
+        let target = root.appendingPathComponent("Images").appendingPathComponent(replacement)
+        try FileManager.default.moveItem(at:preview.recovery.directory.appendingPathComponent("Images").appendingPathComponent(originalName),to:target)
+        let unrelated = root.appendingPathComponent("BackupWork").appendingPathComponent(UUID().uuidString,isDirectory:true)
+        try FileManager.default.createDirectory(at:unrelated,withIntermediateDirectories:false)
+        let restarted = LibraryStore(rootDirectory:root)
+        XCTAssertEqual(restarted.book(id:id),saved)
+        XCTAssertFalse(FileManager.default.fileExists(atPath:target.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath:preview.workspace.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath:unrelated.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath:restarted.imageURL(for:saved.pages[0]).path))
+    }
+
+    private func backupFixture(pageCount:Int=1) throws -> ImportedMaterial {
+        let context=try XCTUnwrap(CGContext(data:nil,width:100,height:200,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(red:0.2,green:0.4,blue:0.3,alpha:1))
+        context.fill(CGRect(x:0,y:0,width:100,height:200))
+        let image=try XCTUnwrap(context.makeImage())
+        let bytes=NSMutableData()
+        let destination=try XCTUnwrap(CGImageDestinationCreateWithData(bytes,"public.png" as CFString,1,nil))
+        CGImageDestinationAddImage(destination,image,nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        return ImportedMaterial(title:"合成备份",pages:(0..<pageCount).map{_ in ImportedPage(imageData:bytes as Data,pixelWidth:100,pixelHeight:200)})
     }
 
     func testCorrectionsAndOriginalRecognitionPersist() throws {

@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import VisionKit
 import UniformTypeIdentifiers
 
 struct ContentView: View {
@@ -61,19 +62,27 @@ struct ContentView: View {
             }
         }
         .tint(appearance.theme.accent)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            Task { await ThumbnailLoader.shared.clear() }
+        }
         .onAppear {
             guard !didRestore else { return }; didRestore = true
             if let id = UUID(uuidString: lastBook), library.book(id: id) != nil { activeBookID = id }
         }
         .sheet(item: $sheet) { presented in
             switch presented {
-            case .settings: SettingsView(appearance: appearance, speech: speech)
+            case .settings: SettingsView(library: library, appearance: appearance, speech: speech)
             case .sources: sourceSheet
             case .camera:
-                DocumentCamera(onComplete: { data in
+                DocumentCamera(onComplete: { scan in
                     sheet = nil
                     startImport {
-                        try await importer.importPhotos(data, title: "我的拍照书") { @Sendable completed, total in
+                        try await importer.stagePhotos(count: scan.pageCount, title: "我的拍照书", in: library.stagingDirectory, load: { index in
+                            try await MainActor.run {
+                                guard let data = autoreleasepool(invoking: { scan.imageOfPage(at: index).jpegData(compressionQuality: 0.9) }) else { throw MaterialImporter.ImportError.encodingFailed }
+                                return data
+                            }
+                        }) { @Sendable completed, total in
                             await updateProgress(completed, total)
                         }
                     }
@@ -85,7 +94,7 @@ struct ContentView: View {
             switch result {
             case .success(let url):
                 startImport {
-                    try await importer.importFile(at: url) { @Sendable completed, total in
+                    try await importer.stageFile(at: url, in: library.stagingDirectory) { @Sendable completed, total in
                         await updateProgress(completed, total)
                     }
                 }
@@ -97,23 +106,10 @@ struct ContentView: View {
         .onChange(of: selectedPhotos) { _, photos in
             guard !photos.isEmpty else { return }
             startImport {
-                var data: [Data] = []
-                var totalBytes = 0
-                importStage = "正在读取照片…"
-                importProgress = (0, photos.count)
-                for photo in photos {
-                    try Task.checkCancellation()
-                    guard let bytes = try await photo.loadTransferable(type: Data.self) else {
-                        throw CocoaError(.fileReadCorruptFile)
-                    }
-                    guard bytes.count <= MaterialImporter.maximumFileBytes - totalBytes else {
-                        throw MaterialImporter.ImportError.fileTooLarge
-                    }
-                    totalBytes += bytes.count
-                    data.append(bytes)
-                    importProgress = (data.count, photos.count)
-                }
-                return try await importer.importPhotos(data, title: "我的照片书") { @Sendable completed, total in
+                return try await importer.stagePhotos(count: photos.count, title: "我的照片书", in: library.stagingDirectory, load: { index in
+                    guard let bytes = try await photos[index].loadTransferable(type: Data.self) else { throw CocoaError(.fileReadCorruptFile) }
+                    return bytes
+                }) { @Sendable completed, total in
                     await updateProgress(completed, total)
                 }
             }
@@ -173,7 +169,7 @@ struct ContentView: View {
         startImport {
             let url = try SampleMaterial.makePDF()
             defer { try? FileManager.default.removeItem(at: url) }
-            var result = try await importer.importFile(at: url) { @Sendable completed, total in
+            var result = try await importer.stageFile(at: url, in: library.stagingDirectory) { @Sendable completed, total in
                 await updateProgress(completed, total)
             }
             result.title = "Forest Friends · 示例"
@@ -187,7 +183,7 @@ struct ContentView: View {
         importProgress = (completed, total)
     }
 
-    private func startImport(_ operation: @escaping () async throws -> ImportedMaterial) {
+    private func startImport(_ operation: @escaping () async throws -> StagedMaterial) {
         guard !importing, library.isAvailable else { return }
         speech.stop(); importing = true; cancellingImport = false
         importProgress = nil; importStage = "正在准备书页…"
@@ -196,8 +192,9 @@ struct ContentView: View {
             defer { importing = false; cancellingImport = false; importTask = nil; importProgress = nil }
             do {
                 let material = try await operation()
-                try Task.checkCancellation()
-                let id = try library.importMaterial(material, appendingTo: destination)
+                if Task.isCancelled { material.discard(); throw CancellationError() }
+                let id = try library.commitStaged(material, appendingTo: destination)
+                material.discard()
                 openBook(id)
             } catch is CancellationError {
                 // No library mutation happens before the cancellation checkpoint.

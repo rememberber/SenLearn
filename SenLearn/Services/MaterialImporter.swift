@@ -80,6 +80,86 @@ actor MaterialImporter {
         return ImportedMaterial(title: title.isEmpty ? "新阅读材料" : title, pages: pages)
     }
 
+    /// Production import: encoded pages are immediately spooled to disk, never accumulated in RAM.
+    func stageFile(at url: URL, in stagingRoot: URL, onProgress: ProgressHandler = { _, _ in }) async throws -> StagedMaterial {
+        let hasAccess = url.startAccessingSecurityScopedResource()
+        defer { if hasAccess { url.stopAccessingSecurityScopedResource() } }
+        var staged = try StagedMaterial.create(in: stagingRoot, title: url.deletingPathExtension().lastPathComponent)
+        do {
+            let input = staged.directory.appendingPathComponent("input")
+            try copyBoundedFile(at: url, to: input)
+            let handle = try FileHandle(forReadingFrom: input)
+            let header = try handle.read(upToCount: 5) ?? Data()
+            try handle.close()
+            if UTType(filenameExtension: url.pathExtension)?.conforms(to: .pdf) == true || header == Data("%PDF-".utf8) {
+                guard let document = PDFDocument(url: input) else { throw ImportError.unreadableFile }
+                guard !document.isEncrypted, !document.isLocked else { throw ImportError.encryptedPDF }
+                let count = document.pageCount
+                guard count > 0 else { throw ImportError.emptyPDF }
+                guard count <= Self.maximumPDFPages else { throw ImportError.tooManyPages }
+                await onProgress(0, count)
+                for index in 0..<count {
+                    try Task.checkCancellation()
+                    try staged.add(try renderPDFPage(document, index: index))
+                    await onProgress(index + 1, count)
+                }
+                try staged.adoptPDF(at: input)
+            } else {
+                guard let source = CGImageSourceCreateWithURL(input as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { throw ImportError.unsupportedFile }
+                await onProgress(0, 1)
+                try staged.add(try autoreleasepool { try makeImagePage(source: source, number: 1) })
+                try FileManager.default.removeItem(at: input)
+                await onProgress(1, 1)
+            }
+            try Task.checkCancellation()
+            try staged.writeManifest()
+            return staged
+        } catch { staged.discard(); throw error }
+    }
+
+    func stagePhotos(count: Int, title: String, in stagingRoot: URL,
+                     load: @Sendable (Int) async throws -> Data,
+                     onProgress: ProgressHandler = { _, _ in }) async throws -> StagedMaterial {
+        guard count > 0 else { throw ImportError.noPhotos }
+        guard count <= Self.maximumPhotos else { throw ImportError.tooManyPhotos }
+        var staged = try StagedMaterial.create(in: stagingRoot, title: title)
+        do {
+            var total = 0
+            await onProgress(0, count)
+            for index in 0..<count {
+                try Task.checkCancellation()
+                let bytes = try await load(index)
+                guard bytes.count <= Self.maximumFileBytes - total else { throw ImportError.fileTooLarge }
+                total += bytes.count
+                try staged.add(try autoreleasepool { try makeImagePage(data: bytes, number: index + 1) })
+                await onProgress(index + 1, count)
+            }
+            try Task.checkCancellation()
+            try staged.writeManifest()
+            return staged
+        } catch { staged.discard(); throw error }
+    }
+
+    private func copyBoundedFile(at url: URL, to target: URL) throws {
+        let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        guard values.isRegularFile == true else { throw ImportError.unsupportedFile }
+        if let size = values.fileSize, size > Self.maximumFileBytes { throw ImportError.fileTooLarge }
+        guard FileManager.default.createFile(atPath: target.path, contents: nil) else { throw ImportError.encodingFailed }
+        let input = try FileHandle(forReadingFrom: url)
+        defer { try? input.close() }
+        let output = try FileHandle(forWritingTo: target)
+        defer { try? output.close() }
+        var total = 0
+        while let chunk = try input.read(upToCount: min(1_024 * 1_024, Self.maximumFileBytes - total + 1)), !chunk.isEmpty {
+            try Task.checkCancellation()
+            guard chunk.count <= Self.maximumFileBytes - total else { throw ImportError.fileTooLarge }
+            try output.write(contentsOf: chunk)
+            total += chunk.count
+        }
+        guard total > 0 else { throw ImportError.unreadableFile }
+        try output.synchronize()
+    }
+
     private func readBoundedFile(at url: URL) throws -> Data {
         do {
             let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
@@ -108,6 +188,10 @@ actor MaterialImporter {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
             throw ImportError.invalidImage(number)
         }
+        return try makeImagePage(source: source, number: number)
+    }
+
+    private func makeImagePage(source: CGImageSource, number: Int) throws -> ImportedPage {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -136,7 +220,16 @@ actor MaterialImporter {
         await onProgress(0, document.pageCount)
         for index in 0..<document.pageCount {
             try Task.checkCancellation()
-            let page = try autoreleasepool { () throws -> ImportedPage in
+            let page = try renderPDFPage(document, index: index)
+            pages.append(page)
+            await onProgress(pages.count, document.pageCount)
+            try Task.checkCancellation()
+        }
+        return ImportedMaterial(title: title.isEmpty ? "新阅读材料" : title, pages: pages, originalData: data, originalExtension: "pdf")
+    }
+
+    private func renderPDFPage(_ document: PDFDocument, index: Int) throws -> ImportedPage {
+        try autoreleasepool { () throws -> ImportedPage in
                 guard let pdfPage = document.page(at: index), let reference = pdfPage.pageRef else {
                     throw ImportError.invalidPDFPage(index + 1)
                 }
@@ -163,11 +256,6 @@ actor MaterialImporter {
                 }
                 return try encodedPage(image)
             }
-            pages.append(page)
-            await onProgress(pages.count, document.pageCount)
-            try Task.checkCancellation()
-        }
-        return ImportedMaterial(title: title.isEmpty ? "新阅读材料" : title, pages: pages, originalData: data, originalExtension: "pdf")
     }
 
     private func renderer(size: CGSize) -> UIGraphicsImageRenderer {

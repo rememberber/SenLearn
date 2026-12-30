@@ -2,6 +2,34 @@ import XCTest
 
 final class ReadingFlowTests: XCTestCase {
     @MainActor
+    func testLocalBackupExportIsExplicitAndNoImplicitSharing() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app=XCUIApplication()
+        app.launchArguments=["--ui-testing","--reset-library"]
+        app.launch()
+        let sample=app.buttons["library.sample"]
+        XCTAssertTrue(sample.waitForExistence(timeout:10))
+        if !sample.isHittable { app.swipeUp() }
+        sample.tap()
+        XCTAssertTrue(app.buttons["squirrel"].firstMatch.waitForExistence(timeout:40))
+        app.buttons["reader.settings"].tap()
+        let settings=app.scrollViews["settings.scroll"]
+        let entry=app.buttons["settings.libraryBackup"]
+        for _ in 0..<8 where !entry.isHittable { settings.swipeUp() }
+        XCTAssertTrue(entry.isHittable)
+        entry.tap()
+        let create=app.buttons["backup.create"]
+        XCTAssertTrue(create.waitForExistence(timeout:5))
+        create.tap()
+        let share=app.buttons["backup.share"]
+        XCTAssertTrue(share.waitForExistence(timeout:60))
+        XCTAssertTrue(app.buttons["backup.pick"].exists)
+        // No share action is performed; neither cloud nor external files are touched.
+        XCTAssertTrue(app.buttons["完成"].exists)
+    }
+
+    @MainActor
     func testWordHuntOnRealOCRAndKokoroPlayback() throws {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .landscapeLeft

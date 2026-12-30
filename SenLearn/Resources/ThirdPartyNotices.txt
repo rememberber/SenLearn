@@ -6,26 +6,22 @@ ONNX 模型、声音与词典包：https://github.com/k2-fsa/sherpa-onnx/release
 许可证：Apache License 2.0
 声音：英文 af_maple（0）、中文 zf_001（3）
 
-sherpa-onnx v1.13.8
-来源：https://github.com/k2-fsa/sherpa-onnx/tree/v1.13.8
+sherpa-onnx v2.0.4
+来源：https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.4
 许可证：Apache License 2.0
 
-ONNX Runtime v1.28.1
+ONNX Runtime v1.28.2
 来源：https://github.com/microsoft/onnxruntime
-iOS 编译包：https://github.com/csukuangfj/onnxruntime-libs/releases/tag/v1.28.1
-许可证：MIT
-
-eSpeak NG（运行库内的发音组件及模型包内的数据）
-来源：https://github.com/espeak-ng/espeak-ng
-许可证：GNU GPL v3 或更新版本
-
-piper-phonemize
-来源：https://github.com/rhasspy/piper-phonemize
-许可证：MIT
+iOS 编译包：https://github.com/csukuangfj/onnxruntime-libs/releases/tag/v1.28.2
+许可证：MIT。当前官方版本 ThirdPartyNotices.txt 全文已随应用提供。
 
 cppjieba（中文分词词典）
 来源：https://github.com/yanyiwu/cppjieba
 许可证：MIT
+
+ONNX Runtime v1.28.2 官方 ThirdPartyNotices.txt：Git blob fbd9f9a95f6013d8ecaef81e02b0033e5882a675，SHA256 0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2；源文件 https://github.com/microsoft/onnxruntime/blob/v1.28.2/ThirdPartyNotices.txt。
+
+当前候选使用词典前端；上游已移除内置 eSpeak NG / piper-phonemize，安装时不复制旧 eSpeak 数据。完整第三方分发条件仍须核实。
 
 以上组件在本机处理朗读文字，应用运行时不请求网络、不上传文字。
 许可证全文见下方条目。运行库及模型的来源与校验值记录在仓库 Models/kokoro.lock.json。

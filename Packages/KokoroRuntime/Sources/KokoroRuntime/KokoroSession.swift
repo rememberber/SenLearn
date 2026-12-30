@@ -45,7 +45,7 @@ public final class KokoroSession {
         config.model.kokoro.model = path("model.int8.onnx")
         config.model.kokoro.voices = path("voices.bin")
         config.model.kokoro.tokens = path("tokens.txt")
-        config.model.kokoro.data_dir = path("espeak-ng-data")
+        // sherpa-onnx 2.x uses the bundled lexicon frontend; no eSpeak data_dir.
         config.model.kokoro.dict_dir = path("dict")
         config.model.kokoro.lexicon = cString(["lexicon-us-en.txt", "lexicon-zh.txt"].map { directory.appendingPathComponent($0).path }.joined(separator: ","))
         config.model.kokoro.length_scale = 1
@@ -83,7 +83,7 @@ public final class KokoroSession {
         }
         defer { SherpaOnnxDestroyOfflineTtsGeneratedAudio(audio) }
         if cancellation.isCancelled { throw CancellationError() }
-        guard audio.pointee.n > 0, audio.pointee.sample_rate > 0, let samples = audio.pointee.samples else { throw KokoroError.noAudio }
+        guard audio.pointee.n > 0, audio.pointee.n <= 2_880_000, audio.pointee.sample_rate == 24_000, let samples = audio.pointee.samples else { throw KokoroError.noAudio }
         let result = Array(UnsafeBufferPointer(start: samples, count: Int(audio.pointee.n)))
         guard result.allSatisfy(\.isFinite), result.contains(where: { abs($0) > 0.0001 }) else { throw KokoroError.noAudio }
         return KokoroAudio(samples: result, sampleRate: Int(audio.pointee.sample_rate))
