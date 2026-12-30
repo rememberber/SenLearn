@@ -105,10 +105,15 @@ final class ReadingFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["reader.replay"].isHittable)
         capture("reader-compact", app)
         if app.buttons["停止"].exists { app.buttons["停止"].tap() }
-        app.buttons["reader.settings"].tap()
+        let settingsButton = app.buttons["reader.settings"]
+        XCTAssertTrue(settingsButton.waitForExistence(timeout: 10))
+        XCTAssertTrue(settingsButton.isHittable)
+        settingsButton.tap()
         let night = app.buttons["settings.theme.night"]
         let settings = app.scrollViews["settings.scroll"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        // Allow a loaded simulator to finish the native sheet transition; the
+        // actual settings scroll view and interactive theme still must appear.
+        XCTAssertTrue(settings.waitForExistence(timeout: 20))
         for _ in 0..<6 where !night.isHittable { settings.swipeUp() }
         XCTAssertTrue(night.isHittable)
         night.tap()

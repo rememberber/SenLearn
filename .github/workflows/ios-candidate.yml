@@ -16,7 +16,7 @@ jobs:
   simulator:
     name: Actual simulator (${{ matrix.device }}, ${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -41,20 +41,51 @@ jobs:
         run: |
           xcrun simctl list devices available -j > "${RUNNER_TEMP}/senlearn-devices.json"
           python3 scripts/select_ci_device.py "${RUNNER_TEMP}/senlearn-devices.json" "$DEVICE_CLASS" >> "$GITHUB_OUTPUT"
-      - name: Compile and execute actual tests without signing
+      - name: Build actual test bundles without signing
+        id: build
         run: |
           xcodebuild -project SenLearn.xcodeproj -scheme SenLearn -configuration Debug \
             -destination 'platform=iOS Simulator,id=${{ steps.device.outputs.udid }}' \
             -derivedDataPath "${RUNNER_TEMP}/SenLearn-DD" \
-            -resultBundlePath "${RUNNER_TEMP}/SenLearn-${{ matrix.device }}.xcresult" \
-            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO build-for-testing
+      - name: Execute actual unit tests
+        run: |
+          xcodebuild -project SenLearn.xcodeproj -scheme SenLearn -configuration Debug \
+            -destination 'platform=iOS Simulator,id=${{ steps.device.outputs.udid }}' \
+            -derivedDataPath "${RUNNER_TEMP}/SenLearn-DD" \
+            -resultBundlePath "${RUNNER_TEMP}/SenLearn-${{ matrix.device }}-unit.xcresult" \
+            -parallel-testing-enabled NO -only-testing:SenLearnTests CODE_SIGNING_ALLOWED=NO test-without-building
+      - name: Fresh simulator for actual UI tests (hosted test device only)
+        id: fresh
+        if: always() && steps.build.outcome == 'success'
+        env:
+          TEST_DEVICE: ${{ steps.device.outputs.udid }}
+        run: |
+          set -euo pipefail
+          test "${GITHUB_ACTIONS}" = "true"
+          test -n "$TEST_DEVICE"
+          # Intel iPad simulator shell crashed after long native unit testing.
+          # Reset only the selected disposable hosted CI simulator.
+          xcrun simctl shutdown "$TEST_DEVICE" || true
+          xcrun simctl erase "$TEST_DEVICE"
+          xcrun simctl boot "$TEST_DEVICE"
+          xcrun simctl bootstatus "$TEST_DEVICE" -b
+      - name: Execute actual UI tests on fresh simulator
+        if: always() && steps.fresh.outcome == 'success'
+        run: |
+          xcodebuild -project SenLearn.xcodeproj -scheme SenLearn -configuration Debug \
+            -destination 'platform=iOS Simulator,id=${{ steps.device.outputs.udid }}' \
+            -derivedDataPath "${RUNNER_TEMP}/SenLearn-DD" \
+            -resultBundlePath "${RUNNER_TEMP}/SenLearn-${{ matrix.device }}-ui.xcresult" \
+            -parallel-testing-enabled NO -only-testing:SenLearnUITests CODE_SIGNING_ALLOWED=NO test-without-building
       - name: Upload actual test result bundle
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: SenLearn-${{ matrix.device }}-${{ matrix.runner }}-${{ github.sha }}
           path: |
-            ${{ runner.temp }}/SenLearn-${{ matrix.device }}.xcresult
+            ${{ runner.temp }}/SenLearn-${{ matrix.device }}-unit.xcresult
+            ${{ runner.temp }}/SenLearn-${{ matrix.device }}-ui.xcresult
             ${{ runner.temp }}/senlearn-source-commit.txt
             ${{ runner.temp }}/senlearn-runner-arch.txt
             ${{ runner.temp }}/senlearn-xcode-version.txt

@@ -34,6 +34,7 @@ struct RoundTool: View {
                 .frame(width: 48, height: 48)
                 .foregroundStyle(theme.accent)
                 .background(theme.surface, in: RoundedRectangle(cornerRadius: 16))
+                .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(title)
     }
 }
