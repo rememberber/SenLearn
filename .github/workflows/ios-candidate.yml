@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         device: [ipad, iphone]
-        runner: [macos-15, macos-15-intel]
+        runner: [macos-15] # Apple Silicon only: recent iPhone/iPad configurations
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -30,6 +30,7 @@ jobs:
         run: |
           xcodebuild -version
           uname -m
+          test "$(uname -m)" = arm64
           git rev-parse HEAD > "${RUNNER_TEMP}/senlearn-source-commit.txt"
           uname -m > "${RUNNER_TEMP}/senlearn-runner-arch.txt"
           xcodebuild -version > "${RUNNER_TEMP}/senlearn-xcode-version.txt"
