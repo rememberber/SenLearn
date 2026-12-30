@@ -7,6 +7,9 @@ import SQLite3
 @MainActor
 final class LibraryStore: ObservableObject {
     @Published private(set) var books: [Book] = []
+    @Published private(set) var learning = LearningCollection()
+    @Published private(set) var learningAvailable = false
+    @Published private(set) var learningError: String?
     @Published var errorMessage: String?
     @Published private(set) var backupBusy = false
     private let backupEngine = LibraryBackup()
@@ -20,7 +23,7 @@ final class LibraryStore: ObservableObject {
     // SQLite access is confined to the main actor; deinit only closes the handle.
     nonisolated(unsafe) private var database: OpaquePointer?
 
-    init(rootDirectory: URL? = nil) {
+    init(rootDirectory: URL? = nil, legacyLearningDefaults: UserDefaults? = nil) {
         let defaultRoot = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("SenLearn", isDirectory: true)
         let root = rootDirectory ?? defaultRoot
@@ -42,6 +45,31 @@ final class LibraryStore: ObservableObject {
             recoverInterruptedBackups(loadedBooks)
             books = sorted(loadedBooks)
             isAvailable = true
+            // A damaged learning record must not silently replace data or prevent
+            // reading an otherwise intact library.
+            do {
+                if let saved = try loadLearning() {
+                    learning = saved
+                } else {
+                    var migrated = LearningCollection()
+                    let defaults = legacyLearningDefaults ?? (rootDirectory == nil ? .standard : nil)
+                    if let data=defaults?.data(forKey:"learning.readingStickers.v1") {
+                        let legacy=try JSONDecoder().decode([ReadingSticker].self,from:data)
+                        guard legacy.count<=LearningCollection.maxKeepsakes else {throw LearningError.limit}
+                        for item in legacy {
+                            let source=loadedBooks.first(where:{$0.pages.contains(where:{$0.id==item.id})})
+                            let sticker=ForestKeepsake(id:item.id,bookID:source?.id,pageID:source == nil ? nil:item.id,
+                                bookTitle:item.bookTitle,words:item.discoveries.map(\.word),collectedAt:item.collectedAt)
+                            _=try migrated.insertKeepsake(sticker)
+                        }
+                    }
+                    try transaction {try writeLearning(migrated)}
+                    learning=migrated
+                }
+                learningAvailable=true
+            } catch {
+                learningError="学习收藏读取失败，原记录已保留。\(error.localizedDescription)"
+            }
         } catch {
             // Never replace an unreadable database with an empty library.
             if let database { sqlite3_close(database) }
@@ -56,6 +84,91 @@ final class LibraryStore: ObservableObject {
 
     func book(id: UUID) -> Book? {
         books.first { $0.id == id }
+    }
+
+    func vocabularyCapture(bookID:UUID,pageID:UUID,wordID:UUID)->VocabularyCapture? {
+        guard let book=book(id:bookID),let index=book.pages.firstIndex(where:{$0.id==pageID}) else{return nil}
+        let page=book.pages[index]
+        guard let line=page.lines.first(where:{$0.words.contains(where:{$0.id==wordID})}),
+              let word=line.words.first(where:{$0.id==wordID}) else{return nil}
+        let sentence=TextRecognizer.sentence(containing:wordID,in:page.lines)
+        var context=sentence.isEmpty ? line.text : sentence
+        if context.count>700 || context.range(of:word.text,options:[.caseInsensitive,.diacriticInsensitive])==nil {
+            context=line.text
+        }
+        if context.count>700, let match=context.range(of:word.text,options:[.caseInsensitive,.diacriticInsensitive]) {
+            let start=context.index(match.lowerBound,offsetBy:-min(300,context.distance(from:context.startIndex,to:match.lowerBound)))
+            let end=context.index(start,offsetBy:min(700,context.distance(from:start,to:context.endIndex)))
+            context=String(context[start..<end])
+        }
+        guard !context.isEmpty,context.count<=700,
+              context.range(of:word.text,options:[.caseInsensitive,.diacriticInsensitive]) != nil else{return nil}
+        return VocabularyCapture(id:word.id,bookID:book.id,pageID:page.id,bookTitle:book.title,
+                                 pageNumber:index+1,word:word.text,context:context)
+    }
+
+    @discardableResult
+    func saveVocabulary(_ capture:VocabularyCapture,selection:String)throws->UUID {
+        try requireLearningAvailable()
+        guard let actual=vocabularyCapture(bookID:capture.bookID,pageID:capture.pageID,wordID:capture.id),
+              actual==capture else{throw LearningError.notFound}
+        let trimmed=selection.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !trimmed.isEmpty,trimmed.count<=64,
+              let match=actual.context.range(of:trimmed,options:[.caseInsensitive,.diacriticInsensitive]) else{throw LearningError.invalid}
+        let card=VocabularyCard(bookID:actual.bookID,pageID:actual.pageID,bookTitle:actual.bookTitle,
+            pageNumber:actual.pageNumber,term:String(actual.context[match]),context:actual.context,collectedAt:Date())
+        var next=learning;let id=try next.insert(card)
+        if next != learning {try saveLearning(next)}
+        return id
+    }
+
+    func toggleVocabularyFavorite(_ id:UUID)throws {
+        try requireLearningAvailable()
+        var next=learning
+        guard let index=next.cards.firstIndex(where:{$0.id==id}) else{throw LearningError.notFound}
+        next.cards[index].isFavorite.toggle();try saveLearning(next)
+    }
+
+    func reviewVocabulary(_ id:UUID,choice:VocabularyCard.ReviewChoice,now:Date=Date())throws {
+        try requireLearningAvailable()
+        var next=learning
+        guard let index=next.cards.firstIndex(where:{$0.id==id}) else{throw LearningError.notFound}
+        next.cards[index].review(choice,now:now);try saveLearning(next)
+    }
+
+    func removeVocabulary(_ id:UUID)throws {
+        try requireLearningAvailable()
+        var next=learning
+        next.cards.removeAll{$0.id==id}
+        if next != learning {try saveLearning(next)}
+    }
+
+    @discardableResult
+    func collectKeepsake(session:WordHuntSession,bookID:UUID)throws->Bool {
+        try requireLearningAvailable()
+        guard session.phase == .complete,!session.discoveries.isEmpty,
+              let book=book(id:bookID),book.pages.contains(where:{$0.id==session.pageID}) else{return false}
+        let sticker=ForestKeepsake(id:session.pageID,bookID:book.id,pageID:session.pageID,bookTitle:book.title,
+                                  words:session.discoveries.map(\.word),collectedAt:Date())
+        var next=learning;let inserted=try next.insertKeepsake(sticker)
+        if inserted {try saveLearning(next)}
+        return inserted
+    }
+
+    func removeKeepsake(_ id:UUID)throws {
+        try requireLearningAvailable()
+        var next=learning;next.keepsakes.removeAll{$0.id==id}
+        if next != learning {try saveLearning(next)}
+    }
+
+    private func requireLearningAvailable()throws {
+        try requireAvailable()
+        guard learningAvailable else{throw LearningError.unavailable}
+    }
+
+    private func saveLearning(_ value:LearningCollection)throws {
+        try transaction {try writeLearning(value)}
+        learning=value
     }
 
     func imageURL(for page: BookPage) -> URL {
@@ -354,13 +467,13 @@ final class LibraryStore: ObservableObject {
     }
 
     func createBackup() async throws -> BackupExport {
-        try requireAvailable()
+        try requireLearningAvailable()
         backupBusy = true
         defer { backupBusy = false }
         let directory = try createBackupWorkspace()
         let file = directory.appendingPathComponent("森学书架-" + UUID().uuidString + ".senlearnbackup")
         do {
-            let manifest = try await backupEngine.create(books: books, root: rootDirectory, destination: file)
+            let manifest = try await backupEngine.create(books: books, root: rootDirectory, destination: file, learning:learning)
             try Task.checkCancellation()
             return BackupExport(file: file, manifest: manifest)
         } catch { discardBackupWorkspace(directory); throw error }
@@ -390,11 +503,12 @@ final class LibraryStore: ObservableObject {
     /// Recovery is additive: every book, page and filename receives a fresh identity. Original OCR geometry and correction text are retained.
     @discardableResult
     func restoreAsCopies(_ preview: BackupPreview) throws -> [UUID] {
-        try requireAvailable()
+        try requireLearningAvailable()
         guard ownsBackupWorkspace(preview.workspace),
               preview.recovery.directory.deletingLastPathComponent().standardizedFileURL == preview.workspace.standardizedFileURL else { throw StoreError.invalidStoredData }
         try Task.checkCancellation()
         var copies: [Book] = [], plan: [RestoreMove] = []
+        var bookMappings:[UUID:UUID]=[:],pageMappings:[UUID:[UUID:UUID]]=[:]
         let journal = preview.workspace.appendingPathComponent("restore.json")
         guard !FileManager.default.fileExists(atPath: journal.path) else { throw StoreError.invalidStoredData }
         func renamed(_ old: String, kind: LibraryBackup.Entry.Kind) -> String {
@@ -414,6 +528,7 @@ final class LibraryStore: ObservableObject {
                 return result
             }
             let pageMap = Dictionary(uniqueKeysWithValues: zip(original.pages.map(\.id), copy.pages.map(\.id)))
+            bookMappings[original.id]=copy.id;pageMappings[original.id]=pageMap
             copy.bookmarkedPageIDs = original.bookmarkedPageIDs?.compactMap { pageMap[$0] }
             copy.sourceFilenames = original.sourceFilenames.map { renamed($0, kind: .source) }
             let sourceMap = Dictionary(uniqueKeysWithValues: zip(original.sourceFilenames, copy.sourceFilenames))
@@ -424,6 +539,10 @@ final class LibraryStore: ObservableObject {
             }
             try validate(copy)
             copies.append(copy)
+        }
+        var restoredLearning=learning
+        if let archived=preview.recovery.manifest.learning {
+            try restoredLearning.mergeRestored(archived,bookMap:bookMappings,pageMap:pageMappings)
         }
         guard Set(plan.map(\.replacement)).count == plan.count else { throw StoreError.invalidStoredData }
         let fm = FileManager.default
@@ -445,7 +564,10 @@ final class LibraryStore: ObservableObject {
                 try fm.moveItem(at: input, to: target)
             }
             try Task.checkCancellation()
-            try transaction { for copy in copies { try writeBook(copy, insertingOnly: true) } }
+            try transaction {
+                for copy in copies { try writeBook(copy, insertingOnly: true) }
+                if restoredLearning != learning {try writeLearning(restoredLearning)}
+            }
         } catch {
             // Keep a journal when a move-back fails; launch recovery will remove only exact unreferenced moved names.
             if reconcileRestore(preview.workspace, plan: plan, recoveryDirectory: preview.recovery.directory, loaded: books) {
@@ -454,6 +576,7 @@ final class LibraryStore: ObservableObject {
             throw error
         }
         books = sorted(books + copies)
+        learning = restoredLearning
         try? fm.removeItem(at: preview.workspace)
         return copies.map(\.id)
     }
@@ -505,6 +628,34 @@ final class LibraryStore: ObservableObject {
         guard result == SQLITE_OK else { throw databaseError() }
         sqlite3_busy_timeout(database, 3_000)
         try execute("CREATE TABLE IF NOT EXISTS books (id TEXT PRIMARY KEY NOT NULL, json BLOB NOT NULL);")
+        try execute("CREATE TABLE IF NOT EXISTS learning_collection (id INTEGER PRIMARY KEY CHECK(id=1), json BLOB NOT NULL);")
+    }
+
+    private func loadLearning()throws->LearningCollection? {
+        let statement=try prepare("SELECT json FROM learning_collection WHERE id=1;")
+        defer {sqlite3_finalize(statement)}
+        switch sqlite3_step(statement) {
+        case SQLITE_DONE:return nil
+        case SQLITE_ROW:
+            let length=Int(sqlite3_column_bytes(statement,0))
+            guard let blob=sqlite3_column_blob(statement,0),length>0,length<=4*1024*1024 else{throw LearningError.invalid}
+            let value=try JSONDecoder().decode(LearningCollection.self,from:Data(bytes:blob,count:length))
+            guard value.isValid else{throw LearningError.invalid}
+            return value
+        default:throw databaseError()
+        }
+    }
+
+    private func writeLearning(_ value:LearningCollection)throws {
+        guard value.isValid else{throw LearningError.invalid}
+        let data=try JSONEncoder().encode(value)
+        guard data.count<=4*1024*1024 else{throw LearningError.limit}
+        let statement=try prepare("INSERT INTO learning_collection (id,json) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json;")
+        defer {sqlite3_finalize(statement)}
+        let result=data.withUnsafeBytes {buffer in sqlite3_bind_blob(statement,1,buffer.baseAddress,Int32(buffer.count),
+            unsafeBitCast(-1,to:sqlite3_destructor_type.self))}
+        guard result==SQLITE_OK else{throw databaseError()}
+        try step(statement)
     }
 
     private func loadBooks() throws -> [Book] {

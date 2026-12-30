@@ -483,6 +483,110 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertEqual(LibraryStore(rootDirectory: root).book(id: id), before)
     }
 
+    func testActualVocabularyCaptureStickerAndAdditiveBackupRestore() async throws {
+        let root=temporaryRoot();defer{try? FileManager.default.removeItem(at:root)}
+        let store=LibraryStore(rootDirectory:root)
+        let book=try store.importMaterial(try backupFixture(pageCount:1))
+        var page=try XCTUnwrap(store.book(id:book)?.pages.first)
+        let bounds=NormalizedRect(x:0.1,y:0.2,width:0.4,height:0.05)
+        let word=RecognizedWord(text:"rabbit",bounds:bounds)
+        page.lines=[RecognizedLine(text:"The quiet rabbit.",bounds:bounds,words:[.init(text:"quiet",bounds:bounds),word])]
+        page.recognitionState = .ready
+        try store.updatePage(page,in:book)
+        let capture=try XCTUnwrap(store.vocabularyCapture(bookID:book,pageID:page.id,wordID:word.id))
+        let id=try store.saveVocabulary(capture,selection:"quiet rabbit")
+        XCTAssertEqual(try store.saveVocabulary(capture,selection:"quiet rabbit"),id)
+        XCTAssertThrowsError(try store.saveVocabulary(capture,selection:"invented"))
+        try store.toggleVocabularyFavorite(id)
+        try store.reviewVocabulary(id,choice:.againSoon)
+        var hunt=try XCTUnwrap(WordHuntSession(page:page,shuffled:false))
+        while hunt.phase != .complete {hunt.finishedListening();_=hunt.answer(hunt.target);hunt.advance()}
+        XCTAssertTrue(try store.collectKeepsake(session:hunt,bookID:book))
+        XCTAssertFalse(try store.collectKeepsake(session:hunt,bookID:book))
+        let initial=store.learning
+        XCTAssertEqual(LibraryStore(rootDirectory:root).learning,initial)
+        let export=try await store.createBackup();defer{store.discardBackup(export)}
+        XCTAssertEqual(export.manifest.learning,initial)
+
+        // Failure of the learning-row write must roll back restored books and images.
+        try store.removeVocabulary(id)
+        try store.removeKeepsake(page.id)
+        let before=store.books, empty=store.learning
+        let failed=try await store.previewBackup(export.file)
+        try executeSQL("CREATE TRIGGER refuse_learning BEFORE UPDATE ON learning_collection BEGIN SELECT RAISE(ABORT,'test learning failure'); END;",root:root)
+        XCTAssertThrowsError(try store.restoreAsCopies(failed))
+        XCTAssertEqual(store.books,before)
+        XCTAssertEqual(store.learning,empty)
+        try executeSQL("DROP TRIGGER refuse_learning;",root:root)
+        let preview=try await store.previewBackup(export.file)
+        let copies=try store.restoreAsCopies(preview)
+        let copy=try XCTUnwrap(store.book(id:XCTUnwrap(copies.first)))
+        let restored=try XCTUnwrap(store.learning.cards.first)
+        XCTAssertEqual(restored.id,id)
+        XCTAssertEqual(restored.bookID,copy.id)
+        XCTAssertEqual(restored.pageID,copy.pages[0].id)
+        XCTAssertEqual(restored.context,initial.cards[0].context)
+        XCTAssertTrue(restored.isFavorite)
+        XCTAssertTrue(restored.wantsHelp)
+        XCTAssertEqual(store.learning.keepsakes.first?.pageID,copy.pages[0].id)
+        try store.toggleVocabularyFavorite(id)
+        let current=store.learning
+        let duplicate=try await store.previewBackup(export.file)
+        _=try store.restoreAsCopies(duplicate)
+        XCTAssertEqual(store.learning,current,"Repeated recovery must preserve local choices.")
+        try store.deleteBook(id:copy.id)
+        XCTAssertEqual(store.learning,current,"Book removal must not implicitly erase independently chosen cards.")
+    }
+
+    func testLegacyKeepsakeMigrationRetainsOnlyDiscoveriesAndCannotResurrectDeletion() throws {
+        let root=temporaryRoot();defer{try? FileManager.default.removeItem(at:root)}
+        let suite="senlearn-legacy-learning-\(UUID())"
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite));defer{defaults.removePersistentDomain(forName:suite)}
+        let sticker=ReadingSticker(id:UUID(),bookTitle:"Old book",collectedAt:Date(),discoveries:[
+            .init(word:"rabbit",usedHint:true,wrongAttempts:7)])
+        let original=try JSONEncoder().encode([sticker])
+        defaults.set(original,forKey:"learning.readingStickers.v1")
+        let store=LibraryStore(rootDirectory:root,legacyLearningDefaults:defaults)
+        XCTAssertTrue(store.learningAvailable)
+        XCTAssertEqual(store.learning.keepsakes.first?.words,["rabbit"])
+        let encoded=String(decoding:try JSONEncoder().encode(store.learning),as:UTF8.self)
+        XCTAssertFalse(encoded.contains("wrongAttempts"))
+        XCTAssertFalse(encoded.contains("usedHint"))
+        XCTAssertEqual(defaults.data(forKey:"learning.readingStickers.v1"),original)
+        try store.removeKeepsake(sticker.id)
+        XCTAssertTrue(LibraryStore(rootDirectory:root,legacyLearningDefaults:defaults).learning.keepsakes.isEmpty)
+    }
+
+    func testLearningOnlyBackupAndCorruptionDoesNotOverwriteOriginal() async throws {
+        let root=temporaryRoot();defer{try? FileManager.default.removeItem(at:root)}
+        let target=temporaryRoot();defer{try? FileManager.default.removeItem(at:target)}
+        let store=LibraryStore(rootDirectory:root)
+        let book=try store.importMaterial(try backupFixture(pageCount:1))
+        var page=try XCTUnwrap(store.book(id:book)?.pages.first)
+        let b=NormalizedRect(x:0.1,y:0.1,width:0.2,height:0.05)
+        let word=RecognizedWord(text:"forest",bounds:b)
+        page.lines=[RecognizedLine(text:"forest",bounds:b,words:[word])];page.recognitionState = .ready
+        try store.updatePage(page,in:book)
+        let capture=try XCTUnwrap(store.vocabularyCapture(bookID:book,pageID:page.id,wordID:word.id))
+        let id=try store.saveVocabulary(capture,selection:"forest")
+        try store.deleteBook(id:book)
+        let archive=try await store.createBackup();defer{store.discardBackup(archive)}
+        XCTAssertTrue(archive.manifest.books.isEmpty)
+        let destination=LibraryStore(rootDirectory:target)
+        let preview=try await destination.previewBackup(archive.file)
+        XCTAssertTrue(try destination.restoreAsCopies(preview).isEmpty)
+        let restored=try XCTUnwrap(destination.learning.cards.first)
+        XCTAssertEqual(restored.id,id)
+        XCTAssertNil(restored.bookID);XCTAssertNil(restored.pageID)
+        XCTAssertEqual(restored.context,"forest")
+        try executeSQL("UPDATE learning_collection SET json=X'00' WHERE id=1;",root:target)
+        let reopened=LibraryStore(rootDirectory:target)
+        XCTAssertTrue(reopened.isAvailable)
+        XCTAssertFalse(reopened.learningAvailable)
+        do{_=try await reopened.createBackup();XCTFail("Corrupt learning record may not silently vanish from a complete backup.")}
+        catch{}
+    }
+
     private func temporaryRoot() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("SenLearnTests-\(UUID().uuidString)", isDirectory: false)
     }

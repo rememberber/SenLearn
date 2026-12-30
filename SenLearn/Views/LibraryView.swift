@@ -7,6 +7,7 @@ struct LibraryView: View {
     let onAdd: () -> Void
     let onSample: () -> Void
     let onSettings: () -> Void
+    let onLearning: () -> Void
     @State private var removing: Book?
     @State private var renaming: Book?
     @State private var newTitle = ""
@@ -19,6 +20,8 @@ struct LibraryView: View {
                     HStack {
                         LeafBrand(theme: theme)
                         Spacer()
+                        RoundTool(title:"我的森林",symbol:"leaf.circle",theme:theme,action:onLearning)
+                            .accessibilityIdentifier("library.learning")
                         RoundTool(title: "设置", symbol: "slider.horizontal.3", theme: theme, action: onSettings)
                             .accessibilityIdentifier("library.settings")
                     }
@@ -58,7 +61,7 @@ struct LibraryView: View {
                 do { try library.deleteBook(id: book.id) } catch { library.errorMessage = error.localizedDescription }
                 removing = nil
             }
-        } message: { Text("「\(removing?.title ?? "")」及其识别结果将从本机移除，无法撤销。外部原文件不会被删除。") }
+        } message: { Text("「\(removing?.title ?? "")」及其识别结果将从本机移除，无法撤销。外部原文件和你主动收藏的词卡/贴纸不会被删除。") }
         .alert("修改书名", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("书名", text: $newTitle)
             Button("取消", role: .cancel) { renaming = nil }

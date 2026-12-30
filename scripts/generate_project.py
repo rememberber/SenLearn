@@ -49,7 +49,7 @@ for name in targets:
         add(name + 'Dependency', f'isa = PBXTargetDependency; target = {uid("SenLearn")}; targetProxy = {uid(name + "Proxy")};')
         dependencies = refs([name + 'Dependency'])
     for config in ['Debug', 'Release']:
-        settings = '''CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 3; MARKETING_VERSION = 0.3.0;
+        settings = '''CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 4; MARKETING_VERSION = 0.4.0;
         SWIFT_VERSION = 5.0; IPHONEOS_DEPLOYMENT_TARGET = 17.0; TARGETED_DEVICE_FAMILY = "1,2";
         SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO;
         PRODUCT_NAME = "$(TARGET_NAME)"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";'''

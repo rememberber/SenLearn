@@ -29,7 +29,7 @@ struct ReaderView: View {
     @State private var huntMessage = "先听声音，再点书页上的词。"
     @State private var showingHuntReward = false
     @State private var rewardNote = ""
-    @StateObject private var stickers = ReadingStickerStore()
+    @State private var vocabularyCapture:VocabularyCapture?
     @Environment(\.scenePhase) private var scenePhase
     private let recognizer = TextRecognizer()
 
@@ -140,6 +140,9 @@ struct ReaderView: View {
         .sheet(isPresented: $showingText) { textSheet }
         .sheet(isPresented: $showingPages) {
             PageDirectoryView(library:library,bookID:bookID,theme:theme,onTurn:turn)
+        }
+        .sheet(item:$vocabularyCapture){capture in
+            VocabularyCaptureView(library:library,speech:speech,capture:capture,theme:theme)
         }
         .sheet(isPresented: $showingHuntReward, onDismiss: exitHunt) {
             if let hunt {
@@ -298,6 +301,17 @@ struct ReaderView: View {
                 } else {
                     Text(recognizing ? "书页马上准备好" : "点一点文字，听听怎么读")
                         .font(narrow ? .caption : .subheadline).foregroundStyle(theme.ink.opacity(0.65))
+                }
+                if let word, hunt == nil, reading == nil {
+                    Button {
+                        if let capture=library.vocabularyCapture(bookID:bookID,pageID:page.id,wordID:word.id) {
+                            speech.stop();vocabularyCapture=capture
+                        }
+                    } label: {
+                        Image(systemName:"leaf").frame(width:44,height:44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).foregroundStyle(theme.accent)
+                        .disabled(!library.learningAvailable).accessibilityLabel("收藏词语或短语")
+                        .accessibilityIdentifier("reader.captureVocabulary")
                 }
                 Spacer(minLength: 4)
                 if speech.isSpeaking {
@@ -472,7 +486,7 @@ struct ReaderView: View {
 
     private func huntPanel(compact: Bool) -> some View {
         WordHuntPanel(session: hunt, availableCount: page.map { WordHuntSession.eligibleWords(on: $0).count } ?? 0,
-                      stickerCount: stickers.stickers.count, message: huntMessage, theme: theme,
+                      stickerCount: library.learning.keepsakes.count, message: huntMessage, theme: theme,
                       compact: compact, reduceMotion: appearance.reduceMotion,
                       onStart: startHunt, onReplay: playHuntPrompt, onHint: {
             guard hunt?.phase == .listening else { return }
@@ -483,8 +497,8 @@ struct ReaderView: View {
             speech.stop(); hunt?.advance(); selectedID = nil
             if let hunt, hunt.phase == .complete {
                 do {
-                    let isNew = try stickers.collect(session: hunt, bookTitle: book?.title ?? "阅读")
-                    rewardNote = isNew ? "小贴纸已留在这台设备。阅读森林共有 \(stickers.stickers.count) 张贴纸。" : "这一页的小贴纸已经在阅读森林里了。又一次探索，也值得开心。"
+                    let isNew = try library.collectKeepsake(session:hunt,bookID:bookID)
+                    rewardNote = isNew ? "小贴纸已留在这台设备。阅读森林共有 \(library.learning.keepsakes.count) 张贴纸。" : "这一页的小贴纸已经在阅读森林里了。又一次探索，也值得开心。"
                 } catch { rewardNote = error.localizedDescription }
                 showingHuntReward = true
             } else { playHuntPrompt() }

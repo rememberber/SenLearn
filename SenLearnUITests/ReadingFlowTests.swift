@@ -408,6 +408,86 @@ final class ReadingFlowTests: XCTestCase {
         XCTAssertTrue(save.isEnabled && save.isHittable, "Save must be actionable after the actual preview changes.")
     }
 
+    @MainActor
+    func testVoluntaryVocabularyFavoriteAndParentReadingView() throws {
+        continueAfterFailure=false
+        XCUIDevice.shared.orientation = .portrait
+        let app=XCUIApplication()
+        app.launchArguments=["--ui-testing","--reset-library"]
+        app.launch()
+        let window=app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout:10))
+        if window.frame.width >= window.frame.height { XCUIDevice.shared.orientation = .landscapeLeft }
+        XCUIDevice.shared.orientation = .portrait
+        let portraitWindow=NSPredicate { object,_ in
+            guard let window=object as? XCUIElement,window.exists else{return false}
+            return window.frame.height > window.frame.width
+        }
+        expectation(for:portraitWindow,evaluatedWith:window)
+        waitForExpectations(timeout:15)
+        XCTAssertGreaterThan(window.frame.height,window.frame.width)
+        let sample=app.buttons["library.sample"]
+        XCTAssertTrue(sample.waitForExistence(timeout:10))
+        if !sample.isHittable{app.swipeUp()}
+        sample.tap()
+        let squirrel=app.buttons["squirrel"].firstMatch
+        XCTAssertTrue(squirrel.waitForExistence(timeout:40))
+        let readyWord=NSPredicate { object,_ in
+            guard let word=object as? XCUIElement,word.exists,word.isHittable else{return false}
+            return word.frame.width > word.frame.height && window.frame.contains(word.frame)
+        }
+        expectation(for:readyWord,evaluatedWith:squirrel)
+        waitForExpectations(timeout:10)
+        squirrel.tap()
+        let selected=app.staticTexts["reader.selectedWord"]
+        XCTAssertTrue(selected.waitForExistence(timeout:5),app.debugDescription)
+        XCTAssertEqual(selected.label,"squirrel")
+        let captureButton=app.buttons["reader.captureVocabulary"]
+        XCTAssertTrue(captureButton.isHittable)
+        captureButton.tap()
+        let selection=app.textFields["vocabulary.selection"]
+        XCTAssertTrue(selection.waitForExistence(timeout:10))
+        XCTAssertEqual(selection.value as? String,"squirrel")
+        let save=app.buttons["vocabulary.save"]
+        for _ in 0..<3 where !save.isHittable{app.swipeUp()}
+        XCTAssertTrue(save.isHittable)
+        capture("vocabulary-capture",app)
+        save.tap()
+        XCTAssertTrue(app.staticTexts["vocabulary.saved"].waitForExistence(timeout:10))
+        app.buttons["vocabulary.done"].tap()
+        XCTAssertTrue(app.buttons["reader.back"].waitForExistence(timeout:10))
+        app.buttons["reader.back"].tap()
+        let forest=app.buttons["library.learning"]
+        XCTAssertTrue(forest.waitForExistence(timeout:10))
+        forest.tap()
+        let card=app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@", "learning.card.")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout:10))
+        XCTAssertTrue(card.isHittable)
+        card.tap()
+        let favorite=app.buttons["learning.favorite"]
+        for _ in 0..<4 where !favorite.isHittable{app.swipeUp()}
+        XCTAssertTrue(favorite.isHittable)
+        favorite.tap()
+        expectation(for:NSPredicate(format:"label CONTAINS %@", "取消喜欢"),evaluatedWith:favorite)
+        waitForExpectations(timeout:5)
+        let review=app.buttons["learning.againSoon"]
+        for _ in 0..<4 where !review.isHittable{app.swipeUp()}
+        XCTAssertTrue(review.isHittable)
+        review.tap()
+        XCTAssertTrue(app.staticTexts["learning.feedback"].waitForExistence(timeout:5))
+        capture("forest-vocabulary",app)
+        app.buttons["learning.cardDone"].tap()
+        let mode=app.segmentedControls["learning.mode"]
+        XCTAssertTrue(mode.waitForExistence(timeout:10))
+        mode.buttons["喜欢"].tap()
+        XCTAssertTrue(card.waitForExistence(timeout:5))
+        mode.buttons["共读"].tap()
+        XCTAssertTrue(card.waitForExistence(timeout:5))
+        capture("forest-family",app)
+        app.buttons["learning.done"].tap()
+    }
+
+    @MainActor
     private func waitForPlaybackToSettle(_ stopControl: XCUIElement) {
         let finished = NSPredicate(format: "exists == false")
         expectation(for: finished, evaluatedWith: stopControl)

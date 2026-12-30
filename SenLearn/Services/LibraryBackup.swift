@@ -22,6 +22,8 @@ actor LibraryBackup {
         let createdAt: Date
         let books: [Book]
         let files: [Entry]
+        // Optional to maintain compatibility with P0/P1 local archives.
+        var learning: LearningCollection? = nil
     }
     struct Recovery: Sendable { let manifest: Manifest; let directory: URL }
     enum BackupError: LocalizedError {
@@ -42,7 +44,8 @@ actor LibraryBackup {
     }
     private func validated(_ manifest: Manifest) throws {
         guard manifest.format == 1, manifest.files.count <= Self.maxFiles, manifest.books.count <= Self.maxFiles,
-              Set(manifest.books.map(\.id)).count == manifest.books.count else { throw BackupError.invalid }
+              Set(manifest.books.map(\.id)).count == manifest.books.count,
+              manifest.learning?.isValid ?? true else { throw BackupError.invalid }
         var expected=Set<String>(),folded=Set<String>()
         for book in manifest.books {
             guard !book.title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, !book.pages.isEmpty,
@@ -83,7 +86,7 @@ actor LibraryBackup {
         guard flags.isRegularFile==true,flags.isSymbolicLink==false,let size=flags.fileSize, size>0, size<=Self.maxFile else {throw BackupError.unsafe}
         return UInt64(size)
     }
-    func create(books:[Book],root:URL,destination:URL) async throws -> Manifest {
+    func create(books:[Book],root:URL,destination:URL,learning:LearningCollection? = nil) async throws -> Manifest {
         let fm=FileManager.default
         guard !fm.fileExists(atPath:destination.path) else {throw BackupError.existing}
         var entries:[Entry]=[]
@@ -97,7 +100,7 @@ actor LibraryBackup {
                 entries.append(Entry(kind:kind,filename:name,bytes:size,sha256:checksum))
             }
         }
-        let manifest=Manifest(format:1,createdAt:Date(),books:books,files:entries);try validated(manifest)
+        let manifest=Manifest(format:1,createdAt:Date(),books:books,files:entries,learning:learning);try validated(manifest)
         let data=try JSONEncoder().encode(manifest);guard data.count<=Self.maxManifest else {throw BackupError.limit}
         let temporary=destination.deletingLastPathComponent().appendingPathComponent(".senlearn-\(UUID().uuidString).partial")
         guard fm.createFile(atPath:temporary.path,contents:nil,attributes:[.posixPermissions:0o600]) else {throw BackupError.unsafe}

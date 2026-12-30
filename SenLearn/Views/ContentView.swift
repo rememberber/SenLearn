@@ -22,7 +22,7 @@ struct ContentView: View {
     @State private var cancellingImport = false
     @State private var issue: String?
     private let importer = MaterialImporter()
-    enum Sheet: String, Identifiable { case settings, sources, camera; var id: String { rawValue } }
+    enum Sheet: String, Identifiable { case settings, sources, camera, learning; var id: String { rawValue } }
 
     var body: some View {
         ZStack {
@@ -37,7 +37,8 @@ struct ContentView: View {
                             onOpen: openBook,
                             onAdd: { appendDestination = nil; sheet = .sources },
                             onSample: importSample,
-                            onSettings: { sheet = .settings })
+                            onSettings: { sheet = .settings },
+                            onLearning: { speech.stop();sheet = .learning })
             }
             if importing {
                 Color.black.opacity(0.2).ignoresSafeArea()
@@ -72,6 +73,7 @@ struct ContentView: View {
         .sheet(item: $sheet) { presented in
             switch presented {
             case .settings: SettingsView(library: library, appearance: appearance, speech: speech)
+            case .learning: LearningCollectionView(library:library,speech:speech,theme:appearance.theme)
             case .sources: sourceSheet
             case .camera:
                 DocumentCamera(onComplete: { scan in
