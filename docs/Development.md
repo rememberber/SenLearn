@@ -17,7 +17,7 @@
 ## 接下来需要真机验证
 
 1. 选择目标 iPad 与最低实际测试系统，运行相机连续扫描和追加页面。
-2. 飞行模式下首次安装、冷启动和重启，分别播放中英文；验证当前系统声音与后续打包模型的差异。Kokoro 已打包到应用，仍需完成新安装后飞行模式下的听读验收。
+2. 普通使用环境下冷启动和重启，分别播放中英文；验证当前系统声音与打包模型的实际听读质量。用户已明确不做飞行模式专项。
 3. 用真实教材测试密集词框、倾斜拍摄、混合中英文、多栏、长 PDF，记录识别定位问题和内存峰值。
 4. 记录点词到声音的首播/热播等待、切后台、快速连续点击、耳机拔出后的行为。
 5. 验收 VoiceOver、大字体、横竖屏、分屏和四主题；检查教材颜色、选词、页码和正在播放的内容是否保持。
@@ -78,3 +78,7 @@
 - [Speech synthesis](https://developer.apple.com/documentation/avfoundation/speech-synthesis)：设备端语音合成。
 - [speechVoices()](https://developer.apple.com/documentation/avfaudio/avspeechsynthesisvoice/speechvoices())：查询设备可提供的声音。
 - [Required reason API](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype)：当前隐私清单声明应用自身 UserDefaults 使用理由 `CA92.1`。
+
+## 当前候选 (2026-12-31)
+
+P0–P2 的实际普通 ARM iPhone/iPad 门禁已通过；P2 每台 69 unit、8 UI、18 张截图。当前 P3 1.0.0/build 5 为工程候选，真实物理设备、发布签名和渠道另验收。最新运行时 Sherpa 2.0.4 / ONNX Runtime 1.28.2；使用词典前端，不复制旧 eSpeak 数据。旧章节保留历史。当前隐私清单含应用内 UserDefaults `CA92.1`，以及实际文件元数据读取 `C617.1` / `3B52.1`（应用容器与用户选择文件）；见 `ReleaseReadiness.md`。

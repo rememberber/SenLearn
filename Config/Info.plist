@@ -34,6 +34,8 @@
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSFaceIDUsageDescription</key>
+	<string>由家长验证设备身份，确认将本机学习资料备份存储或共享到应用之外。</string>
 	<key>NSCameraUsageDescription</key>
 	<string>拍摄书页并在这台设备上识别文字，制作可以点读的材料。</string>
 	<key>UIApplicationSceneManifest</key>

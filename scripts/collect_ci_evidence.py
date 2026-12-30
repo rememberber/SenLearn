@@ -141,6 +141,10 @@ def collect(args):
               "runnerArchitecture": arch, "runnerLabel": args.runner, "xcode": xcode,
               "deviceClass": args.device_class, "acceptance": "actual iOS simulator, not physical-device benchmark",
               "suites": {}}
+    candidate=json.loads((args.metadata / "senlearn-bundle.json").read_text())
+    if candidate.get("sourceCommit") != commit or candidate.get("product") != "SenLearn" or candidate.get("version") != "1.0.0" or candidate.get("build") != 5:
+        fail("Missing exact packaged candidate verification")
+    result["candidateBundle"] = candidate
     for kind, target in TARGETS.items():
         bundle = args.metadata / f"SenLearn-{args.device_class}-{kind}.xcresult"
         if not bundle.is_dir():

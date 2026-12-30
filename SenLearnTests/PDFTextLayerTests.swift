@@ -71,6 +71,14 @@ final class PDFTextLayerTests: XCTestCase {
                 XCTAssertTrue(page.lines.isEmpty)
             }
         }
+        // Actual mixed-page OCR must recover text from the raster content too,
+        // instead of displaying only the incomplete selectable text layer.
+        let mixed=staged.manifest.pages[6]
+        let mixedLines=try await TextRecognizer().recognize(imageURL:staged.directory.appendingPathComponent(mixed.imageFilename))
+        let mixedText=mixedLines.map(\.text).joined(separator:" ").lowercased()
+        XCTAssertTrue(mixedText.contains("rabbit"),mixedText)
+        XCTAssertTrue(mixedText.contains("raster"),mixedText)
+        XCTAssertTrue(mixedLines.flatMap(\.words).allSatisfy{$0.bounds.isUsable})
         let journal = try JSONDecoder().decode(StagedMaterial.Manifest.self,from:Data(contentsOf:staged.directory.appendingPathComponent("manifest.json")))
         XCTAssertEqual(journal.pages.map(\.imageFilename),staged.manifest.pages.map(\.imageFilename))
         XCTAssertTrue(journal.pages.allSatisfy { $0.lines.isEmpty })

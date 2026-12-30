@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import LocalAuthentication
 
 struct LibraryBackupView: View {
     @ObservedObject var library: LibraryStore
@@ -12,6 +13,11 @@ struct LibraryBackupView: View {
     @State private var confirming = false
     @State private var message: String?
     @State private var working = false
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var confirmingShare = false
+    @State private var authorizedExport: URL?
+    @State private var authenticationTask: Task<Void,Never>?
+    @State private var authenticationContext: LAContext?
 
     var body: some View {
         NavigationStack {
@@ -27,9 +33,18 @@ struct LibraryBackupView: View {
                     if let exported {
                         Text("备份已完成 · \(exported.manifest.books.count) 本书 · \(exported.manifest.files.count) 个文件")
                         Text("学习收藏 · \(exported.manifest.learning?.cards.count ?? 0) 张词卡 · \(exported.manifest.learning?.keepsakes.count ?? 0) 张贴纸").font(.caption)
-                        ShareLink(item: exported.file) { Label("存储到文件或共享…", systemImage: "square.and.arrow.up") }
-                            .buttonStyle(SoftButtonStyle(theme: theme))
-                            .accessibilityIdentifier("backup.share")
+                        if authorizedExport == exported.file {
+                            ShareLink(item: exported.file) { Label("存储到文件或共享…", systemImage: "square.and.arrow.up") }
+                                .buttonStyle(SoftButtonStyle(theme: theme))
+                                .accessibilityIdentifier("backup.authorizedShare")
+                            Button("结束导出授权") { revokeShare() }.font(.footnote)
+                        } else {
+                            Button { confirmingShare = true } label: {
+                                Label("家长确认后存储或共享…", systemImage: "lock.shield")
+                            }.buttonStyle(SoftButtonStyle(theme: theme))
+                                .disabled(working || authenticationTask != nil)
+                                .accessibilityIdentifier("backup.share")
+                        }
                     }
                     Divider()
                     Text("从备份恢复").font(.headline)
@@ -82,7 +97,15 @@ struct LibraryBackupView: View {
             Button("确认新增副本") { restore() }
             Button("取消", role: .cancel) {}
         } message: { Text("不会替换现有书架和收藏。请确保设备有足够的存储空间。") }
+        .alert("请家长确认导出", isPresented:$confirmingShare) {
+            Button("验证设备身份") { authenticateShare() }
+            Button("取消",role:.cancel) {}
+        } message: {
+            Text("备份未加密且含教材和学习收藏。需设备 Face ID、Touch ID 或设备密码验证后，才会提供系统存储与共享入口。请由家长保管设备凭证。")
+        }
+        .onChange(of:scenePhase) { _, phase in if phase == .background { revokeShare() } }
         .onDisappear {
+            revokeShare()
             // The explicit Done action dismisses only when the operation has ended.
             task?.cancel()
             if let exported { library.discardBackup(exported) }
@@ -94,7 +117,35 @@ struct LibraryBackupView: View {
         if let preview { library.discardBackup(preview) }
         preview = nil
     }
+    private func revokeShare() {
+        authenticationContext?.invalidate()
+        authenticationTask?.cancel()
+        authenticationContext=nil;authenticationTask=nil;authorizedExport=nil
+    }
+    private func authenticateShare() {
+        guard let requested=exported?.file, authenticationTask == nil else{return}
+        let context=LAContext()
+        var issue:NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication,error:&issue) else {
+            message="此设备未配置可用的身份验证。备份仍保存在应用中；请家长设置设备密码后重试。"
+            return
+        }
+        authenticationContext=context
+        authenticationTask=Task { @MainActor in
+            defer {
+                if authenticationContext === context { authenticationContext=nil;authenticationTask=nil }
+            }
+            do {
+                let approved=try await context.evaluatePolicy(.deviceOwnerAuthentication,localizedReason:"由家长确认将森学备份存储到应用之外。")
+                guard approved,!Task.isCancelled,authenticationContext === context,exported?.file == requested else{return}
+                authorizedExport=requested
+            } catch {
+                if !Task.isCancelled,authenticationContext === context {message="未获设备身份验证，备份没有离开应用。"}
+            }
+        }
+    }
     private func startExport() {
+        revokeShare()
         if let exported { library.discardBackup(exported) }
         exported = nil; message = nil; working = true
         task = Task { @MainActor in

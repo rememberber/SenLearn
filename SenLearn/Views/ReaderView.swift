@@ -31,6 +31,7 @@ struct ReaderView: View {
     @State private var rewardNote = ""
     @State private var vocabularyCapture:VocabularyCapture?
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private let recognizer = TextRecognizer()
 
     private var theme: AppTheme { appearance.theme }
@@ -44,10 +45,10 @@ struct ReaderView: View {
     var body: some View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
-                header(wide: geometry.size.width > 760)
+                header(wide: geometry.size.width > 760 && !dynamicTypeSize.isAccessibilitySize)
                 if let book, let page {
                     HStack(spacing: 18) {
-                        if appearance.parentPanel && geometry.size.width > 760 {
+                        if appearance.parentPanel && geometry.size.width > 760 && !dynamicTypeSize.isAccessibilitySize {
                             thumbnails(book: book).frame(width: 104)
                         }
                         ZStack(alignment: .top) {
@@ -60,7 +61,7 @@ struct ReaderView: View {
                                     .font(.subheadline).padding(12).background(theme.surface, in: Capsule()).padding(.top, 12)
                             }
                         }
-                        if geometry.size.width > 1000 && showExplore {
+                        if geometry.size.width > 1000 && showExplore && !dynamicTypeSize.isAccessibilitySize {
                             ScrollView { huntPanel(compact: false) }.frame(width: 250)
                         }
                     }.padding(.horizontal, geometry.size.width > 760 ? 26 : 12).padding(.top, 14)
@@ -72,16 +73,18 @@ struct ReaderView: View {
                         }.padding(12).foregroundStyle(theme.ink)
                     }
                     if !candidates.isEmpty { candidateChooser }
-                    if geometry.size.width <= 1000 && showExplore {
+                    if (geometry.size.width <= 1000 || dynamicTypeSize.isAccessibilitySize) && showExplore {
                         huntPanel(compact: true).padding(.horizontal, 12).padding(.top, 8)
                     }
-                    playbackDock(page: page, book: book, narrow: geometry.size.width < 600)
+                    playbackDock(page: page, book: book, narrow: geometry.size.width < 600 || dynamicTypeSize.isAccessibilitySize)
                 } else {
                     ContentUnavailableView("没有找到这本书", systemImage: "book.closed", description: Text("请返回书架重新打开。"))
                 }
             }
         }
         .foregroundStyle(theme.ink)
+        .onAppear { if dynamicTypeSize.isAccessibilitySize { showExplore = false } }
+        .onChange(of:dynamicTypeSize) { _, size in if size.isAccessibilitySize { showExplore = false } }
         .task(id: page?.imageFilename) { await recognizeCurrentPage() }
         .onChange(of: page?.imageFilename) { _, _ in
             if let reading, reading.pageID == page?.id {
@@ -175,9 +178,13 @@ struct ReaderView: View {
         HStack(spacing: wide ? 20 : 8) {
             if wide { LeafBrand(theme: theme); Divider().frame(height: 28) }
             Button(action: onBack) {
-                Label(wide ? "返回书架" : "书架", systemImage: "chevron.left")
-                    .font(.system(.body, design: .rounded, weight: .medium)).frame(minHeight: 48)
-            }.accessibilityIdentifier("reader.back")
+                if dynamicTypeSize.isAccessibilitySize {
+                    Image(systemName:"chevron.left").frame(width:44,height:48)
+                } else {
+                    Label(wide ? "返回书架" : "书架", systemImage: "chevron.left")
+                        .font(.system(.body, design: .rounded, weight: .medium)).frame(minHeight: 48)
+                }
+            }.accessibilityLabel(dynamicTypeSize.isAccessibilitySize ? "返回书架" : (wide ? "返回书架" : "书架")).accessibilityIdentifier("reader.back")
             Spacer(minLength: 4)
             VStack(spacing: 3) {
                 Text(book?.title ?? "阅读").font(.system(wide ? .title3 : .subheadline, design: .serif, weight: .semibold)).lineLimit(1)
@@ -188,11 +195,12 @@ struct ReaderView: View {
                 }
             }
             Spacer(minLength: 4)
-            if wide {
+            if wide || dynamicTypeSize.isAccessibilitySize {
                 Button { showExplore.toggle() } label: {
-                    Label(showExplore ? "收起探索" : "探索", systemImage: "leaf").font(.subheadline.bold())
-                        .padding(.horizontal, 12).padding(.vertical, 10).background(theme.softAccent, in: Capsule())
-                }.buttonStyle(.plain).accessibilityIdentifier("reader.explore")
+                    if dynamicTypeSize.isAccessibilitySize { Image(systemName:"leaf").frame(width:44,height:48) }
+                    else { Label(showExplore ? "收起探索" : "探索", systemImage: "leaf").font(.subheadline.bold())
+                        .padding(.horizontal, 12).padding(.vertical, 10).background(theme.softAccent, in: Capsule()) }
+                }.buttonStyle(.plain).accessibilityLabel(showExplore ? "收起探索" : "探索").accessibilityIdentifier("reader.explore")
             }
             Button {
                 parentAction = nil
@@ -330,7 +338,7 @@ struct ReaderView: View {
                     }.accessibilityLabel("语速")
                 }
             }.frame(minHeight: 34)
-            HStack(spacing: narrow ? 8 : 16) {
+            adaptiveDockRow(spacing:narrow ? 8 : 16) {
                 actionButton("听单词", symbol: "speaker.wave.2.fill", color: theme.accent, ink: theme.onAccent,
                              enabled: word != nil || hunt?.phase == .listening, narrow: narrow) {
                     if hunt?.phase == .listening { playHuntPrompt() } else if let word { speak(word.text) }
@@ -347,7 +355,7 @@ struct ReaderView: View {
                     else { speak(lastSpokenText) }
                 }.accessibilityIdentifier("reader.replay")
             }
-            HStack(spacing: narrow ? 5 : 14) {
+            adaptiveDockRow(spacing:narrow ? 5 : 14) {
                 Button { turn(to: book.currentPageIndex - 1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
                     .disabled(book.currentPageIndex == 0).accessibilityLabel("上一页").accessibilityIdentifier("reader.previous")
                 Text("\(book.currentPageIndex + 1) / \(book.pages.count)").font(.subheadline).monospacedDigit()
@@ -371,6 +379,12 @@ struct ReaderView: View {
         }
         .padding(.horizontal, narrow ? 18 : 28).padding(.top, narrow ? 8 : 12).padding(.bottom, 4)
         .frame(maxWidth: 1000).frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private func adaptiveDockRow<Content:View>(spacing:CGFloat,@ViewBuilder content:()->Content)->some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            ScrollView(.horizontal) { HStack(spacing:spacing,content:content).fixedSize(horizontal:true,vertical:false) }
+        } else { HStack(spacing:spacing,content:content) }
     }
 
     private func actionButton(_ title: String, symbol: String, color: Color, ink: Color, enabled: Bool,

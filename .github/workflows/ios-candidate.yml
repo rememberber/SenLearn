@@ -32,7 +32,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Test compact result validation and screenshot checks
-        run: python3 -m unittest discover -s scripts -p test_ci_evidence.py
+        run: python3 -m unittest discover -s scripts -p "test_*.py"
       - name: Verify Xcode and pinned build assets
         run: |
           xcodebuild -version
@@ -56,6 +56,10 @@ jobs:
             -destination 'platform=iOS Simulator,id=${{ steps.device.outputs.udid }}' \
             -derivedDataPath "${RUNNER_TEMP}/SenLearn-DD" \
             -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO build-for-testing
+      - name: Verify actual packaged candidate resources and privacy manifest
+        run: |
+          python3 scripts/verify_candidate_bundle.py --app "$RUNNER_TEMP/SenLearn-DD/Build/Products/Debug-iphonesimulator/SenLearn.app" \
+            --commit "$GITHUB_SHA" --output "$RUNNER_TEMP/senlearn-bundle.json"
       - name: Execute actual unit tests
         run: |
           xcodebuild -project SenLearn.xcodeproj -scheme SenLearn -configuration Debug \

@@ -8,6 +8,7 @@ struct LibraryView: View {
     let onSample: () -> Void
     let onSettings: () -> Void
     let onLearning: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var removing: Book?
     @State private var renaming: Book?
     @State private var newTitle = ""
@@ -25,7 +26,7 @@ struct LibraryView: View {
                         RoundTool(title: "设置", symbol: "slider.horizontal.3", theme: theme, action: onSettings)
                             .accessibilityIdentifier("library.settings")
                     }
-                    welcome(wide: geometry.size.width > 700)
+                    welcome(wide: geometry.size.width > 700 && !dynamicTypeSize.isAccessibilitySize)
                     HStack {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("我的书架").font(.system(.title2, design: .rounded, weight: .bold))
@@ -41,7 +42,7 @@ struct LibraryView: View {
                     if library.books.isEmpty {
                         emptyLibrary
                     } else {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 230, maximum: 320), spacing: 24)], alignment: .leading, spacing: 28) {
+                        LazyVGrid(columns: dynamicTypeSize.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 230, maximum: 320), spacing: 24)], alignment: .leading, spacing: 28) {
                             ForEach(library.books) { book in bookCard(book) }
                         }
                     }

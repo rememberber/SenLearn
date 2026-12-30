@@ -25,8 +25,58 @@ final class ReadingFlowTests: XCTestCase {
         let share=app.buttons["backup.share"]
         XCTAssertTrue(share.waitForExistence(timeout:60))
         XCTAssertTrue(app.buttons["backup.pick"].exists)
-        // No share action is performed; neither cloud nor external files are touched.
+        // Creating a backup never exposes the actual system share action.
+        XCTAssertFalse(app.buttons["backup.authorizedShare"].exists)
+        for _ in 0..<4 where !share.isHittable { app.swipeUp() }
+        XCTAssertTrue(share.isHittable)
+        share.tap()
+        let gate=app.alerts["请家长确认导出"]
+        XCTAssertTrue(gate.waitForExistence(timeout:5))
+        XCTAssertTrue(gate.buttons["验证设备身份"].exists)
+        gate.buttons["取消"].tap()
+        XCTAssertFalse(app.buttons["backup.authorizedShare"].exists)
         XCTAssertTrue(app.buttons["完成"].exists)
+    }
+
+    @MainActor
+    func testAccessibilityTextSizeSettingsAndReaderControls() throws {
+        continueAfterFailure=false
+        let app=XCUIApplication()
+        app.launchArguments=["--ui-testing","--reset-library","-UIPreferredContentSizeCategoryName","UICTContentSizeCategoryAccessibilityM"]
+        app.launch()
+        let settings=app.buttons["library.settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout:10))
+        settings.tap()
+        let marker=app.descendants(matching:.any)["settings.accessibilityLayout"].firstMatch
+        XCTAssertTrue(marker.waitForExistence(timeout:10),"The actual app must receive accessibility Dynamic Type, not just simulate the styling.")
+        let scroll=app.scrollViews["settings.scroll"]
+        let night=app.buttons["settings.theme.night"]
+        for _ in 0..<8 where !night.isHittable { scroll.swipeUp() }
+        XCTAssertTrue(night.isHittable)
+        night.tap()
+        XCTAssertEqual(night.value as? String,"已选中")
+        capture("accessibility-settings",app)
+        app.buttons["完成"].tap()
+        let sample=app.buttons["library.sample"]
+        for _ in 0..<8 where !sample.isHittable {app.swipeUp()}
+        XCTAssertTrue(sample.isHittable)
+        sample.tap()
+        let counter=app.staticTexts["reader.pageCounter"]
+        XCTAssertTrue(counter.waitForExistence(timeout:40))
+        XCTAssertEqual(counter.label,"1 / 2")
+        let squirrel=app.buttons["squirrel"].firstMatch
+        XCTAssertTrue(squirrel.waitForExistence(timeout:40))
+        XCTAssertTrue(squirrel.isHittable)
+        squirrel.tap()
+        let selected=app.staticTexts["reader.selectedWord"]
+        XCTAssertTrue(selected.waitForExistence(timeout:5))
+        XCTAssertEqual(selected.label,"squirrel")
+        XCTAssertTrue(app.buttons["reader.settings"].isHittable)
+        XCTAssertTrue(app.buttons["reader.explore"].isHittable)
+        XCTAssertTrue(app.buttons["reader.back"].isHittable)
+        capture("accessibility-reader",app)
+        app.buttons["reader.back"].tap()
+        XCTAssertTrue(app.staticTexts["我的书架"].waitForExistence(timeout:10))
     }
 
     @MainActor

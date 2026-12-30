@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var showingBackup = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var theme: AppTheme { appearance.theme }
 
@@ -16,6 +17,10 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 30) {
                     introduction
+                    if dynamicTypeSize.isAccessibilitySize {
+                        Label("大字号布局已启用",systemImage:"textformat.size")
+                            .font(.subheadline).accessibilityIdentifier("settings.accessibilityLayout")
+                    }
                     themeSection
                     readingSection
                     soundSection
@@ -67,7 +72,7 @@ struct SettingsView: View {
     private var themeSection: some View {
         VStack(alignment: .leading, spacing: 16) {
             sectionHeading("外观主题", icon: "paintpalette")
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 14)], spacing: 14) {
+            LazyVGrid(columns: dynamicTypeSize.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 240), spacing: 14)], spacing: 14) {
                 ForEach(AppTheme.allCases) { option in
                     Button {
                         if systemReduceMotion || appearance.reduceMotion {
@@ -193,7 +198,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("保存原书页、导入文件、文字识别结果、校对和阅读位置。")
                     .font(.subheadline).fixedSize(horizontal: false, vertical: true)
-                Text("备份不含密码或云端账号；默认仅保存在本机。恢复会新增副本，不覆盖现有书架。")
+                Text("备份不含密码或云端账号；默认仅保存在本机，导出须经设备身份验证。恢复会新增副本，不覆盖现有书架。")
                     .font(.footnote).foregroundStyle(theme.ink.opacity(0.7)).fixedSize(horizontal: false, vertical: true)
                 Button("管理书架备份") { showingBackup = true }
                     .buttonStyle(SoftButtonStyle(theme: theme))
