@@ -201,8 +201,7 @@ final class ReadingFlowTests: XCTestCase {
         XCTAssertTrue(rotateAction.waitForExistence(timeout: 5))
         XCTAssertTrue(rotateAction.isHittable)
         rotateAction.tap()
-        XCTAssertFalse(app.buttons["rotation.save"].isEnabled)
-        app.buttons["rotation.right"].tap()
+        prepareRotation(app, direction: "right", previewDegrees: 90)
         capture("rotation-preview", app)
         app.buttons["rotation.cancel"].tap()
         expectation(for:NSPredicate(format:"exists == false"),evaluatedWith:app.buttons["rotation.cancel"])
@@ -211,7 +210,7 @@ final class ReadingFlowTests: XCTestCase {
         parentTools.tap()
         XCTAssertTrue(rotateAction.waitForExistence(timeout: 5))
         rotateAction.tap()
-        app.buttons["rotation.right"].tap()
+        prepareRotation(app, direction: "right", previewDegrees: 90)
         app.buttons["rotation.save"].tap()
         expectation(for:NSPredicate(format:"exists == false"),evaluatedWith:app.buttons["rotation.save"])
         waitForExpectations(timeout:15)
@@ -228,7 +227,7 @@ final class ReadingFlowTests: XCTestCase {
         expectation(for: enabled, evaluatedWith: rotate)
         waitForExpectations(timeout: 40)
         rotate.tap()
-        app.buttons["rotation.left"].tap()
+        prepareRotation(app, direction: "left", previewDegrees: 270)
         app.buttons["rotation.save"].tap()
         expectation(for:NSPredicate(format:"exists == false"),evaluatedWith:app.buttons["rotation.save"])
         waitForExpectations(timeout:15)
@@ -367,6 +366,24 @@ final class ReadingFlowTests: XCTestCase {
     }
 
     @MainActor
+    /// Wait for the actual image and preview state, rather than sending a tap
+    /// to a disabled toolbar item during sheet presentation/re-rendering.
+    private func prepareRotation(_ app: XCUIApplication, direction: String, previewDegrees: Int) {
+        let preview = app.descendants(matching: .any)["rotation.preview"].firstMatch
+        let button = app.buttons["rotation.\(direction)"]
+        let save = app.buttons["rotation.save"]
+        let actionable = NSPredicate(format: "exists == true AND enabled == true AND hittable == true")
+        expectation(for: actionable, evaluatedWith: button)
+        expectation(for: NSPredicate(format: "label == %@", "书页预览，顺时针旋转 0 度"), evaluatedWith: preview)
+        waitForExpectations(timeout: 15)
+        XCTAssertFalse(save.isEnabled, "An unchanged page must not be saved.")
+        button.tap()
+        expectation(for: NSPredicate(format: "label == %@", "书页预览，顺时针旋转 \(previewDegrees) 度"), evaluatedWith: preview)
+        expectation(for: actionable, evaluatedWith: save)
+        waitForExpectations(timeout: 15)
+        XCTAssertTrue(save.isEnabled && save.isHittable, "Save must be actionable after the actual preview changes.")
+    }
+
     private func waitForPlaybackToSettle(_ stopControl: XCUIElement) {
         let finished = NSPredicate(format: "exists == false")
         expectation(for: finished, evaluatedWith: stopControl)

@@ -26,6 +26,7 @@ struct PageRotationView: View {
                             .rotationEffect(.degrees(Double(turns) * 90))
                             .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
                             .accessibilityLabel("书页预览，顺时针旋转 \(turns * 90) 度")
+                            .accessibilityIdentifier("rotation.preview")
                     } else {
                         ContentUnavailableView("无法读取书页", systemImage: "doc.questionmark")
                     }
@@ -56,11 +57,13 @@ struct PageRotationView: View {
     }
 
     private func save() {
+        guard !saving, turns != 0, image != nil else { return }
+        let requestedTurns = turns
         saving = true
         Task { @MainActor in
             defer { saving = false }
             do {
-                let result = try await rotator.rotate(imageURL: imageURL, quarterTurns: turns)
+                let result = try await rotator.rotate(imageURL: imageURL, quarterTurns: requestedTurns)
                 try onSave(result)
                 dismiss()
             } catch { issue = error.localizedDescription }
