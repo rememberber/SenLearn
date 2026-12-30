@@ -10,7 +10,8 @@ permissions:
   contents: read
 concurrency:
   group: senlearn-ios-${{ github.ref }}
-  cancel-in-progress: true
+  # Do not discard a real, already-running long simulator validation.
+  cancel-in-progress: false
 jobs:
   simulator:
     name: Actual simulator (${{ matrix.device }}, ${{ matrix.runner }})
