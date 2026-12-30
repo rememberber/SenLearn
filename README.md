@@ -10,7 +10,7 @@
 
 ## 运行
 
-准备安装 Xcode、Python 3（用于准备模型）和 Git 的 Mac。P0、P1 和 P2 已在 Apple Silicon CI 的 iPad Pro 13-inch (M5) 和 iPhone 17 Pro Max（iOS 26.2 模拟器）完成真实单元及 UI 验收；P2 每台 69 项单测、8 项 UI 测试、18 张截图全部通过。1.0.0 工程候选仍需真实双设备回归和物理设备验收。最低部署版本仍为 iOS / iPadOS 17；当前性能与设备验收关注近两代普通 iPhone/iPad，模拟器结果不等同物理性能。
+准备安装 Xcode、Python 3（用于准备模型）和 Git 的 Mac。P0、P1 和 P2 已在 Apple Silicon CI 的 iPad Pro 13-inch (M5) 和 iPhone 17 Pro Max（iOS 26.2 模拟器）完成真实单元及 UI 验收；P2 每台 69 项单测、8 项 UI 测试、18 张截图全部通过。1.0.0 工程候选已通过真实双 ARM 模拟器门禁（每台 70 单测、9 UI、20 张实际截图），物理设备验收仍待完成。最低部署版本仍为 iOS / iPadOS 17；当前性能与设备验收关注近两代普通 iPhone/iPad，模拟器结果不等同物理性能。
 
 首次获取仓库后，在项目根目录运行：
 
