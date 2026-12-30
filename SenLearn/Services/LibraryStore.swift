@@ -435,10 +435,15 @@ final class LibraryStore: ObservableObject {
                   let data = try? Data(contentsOf: journal), let plan = try? JSONDecoder().decode([RestoreMove].self, from: data),
                   plan.count <= LibraryBackup.maxFiles, Set(plan.map(\.replacement)).count == plan.count,
                   plan.allSatisfy({ isGeneratedFilename($0.original) && isGeneratedFilename($0.replacement) }) else { continue }
-            let stages = (try? fm.contentsOfDirectory(at: workspace, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]))?.filter {
-                $0.lastPathComponent.hasPrefix("recovered-") && UUID(uuidString: String($0.lastPathComponent.dropFirst(10))) != nil &&
-                (try? $0.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])).map { $0.isDirectory == true && $0.isSymbolicLink == false } == true
-            } ?? []
+            let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
+            let candidates = (try? fm.contentsOfDirectory(at: workspace, includingPropertiesForKeys: Array(keys))) ?? []
+            let stages = candidates.filter { candidate in
+                let name = candidate.lastPathComponent
+                guard name.hasPrefix("recovered-"),
+                      UUID(uuidString: String(name.dropFirst(10))) != nil,
+                      let values = try? candidate.resourceValues(forKeys: keys) else { return false }
+                return values.isDirectory == true && values.isSymbolicLink == false
+            }
             guard stages.count == 1, let stage = stages.first else { continue }
             if reconcileRestore(workspace, plan: plan, recoveryDirectory: stage, loaded: loaded) { try? fm.removeItem(at: workspace) }
         }
