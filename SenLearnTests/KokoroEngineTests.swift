@@ -132,7 +132,15 @@ final class KokoroEngineTests: XCTestCase {
         try await Task.sleep(for: .seconds(2))
         XCTAssertTrue(player.isPaused)
         player.togglePause()
-        for _ in 0..<200 where player.isSpeaking { try await Task.sleep(for: .milliseconds(100)) }
+        // Hosted Intel simulators may take much longer than real ARM hardware.
+        // Keep the same terminal playback and cancellation assertions; do not treat
+        // a simulator timing bound as a measured physical-device performance SLA.
+        #if targetEnvironment(simulator) && arch(x86_64)
+        let completionBudget = 1_200
+        #else
+        let completionBudget = 200
+        #endif
+        for _ in 0..<completionBudget where player.isSpeaking { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertFalse(player.isSpeaking)
         XCTAssertNil(player.statusMessage)
         XCTAssertNotNil(player.synthesisSummary)

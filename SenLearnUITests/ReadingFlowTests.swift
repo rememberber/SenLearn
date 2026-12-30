@@ -92,7 +92,14 @@ final class ReadingFlowTests: XCTestCase {
         XCTAssertTrue(sample.waitForExistence(timeout: 8))
         sample.tap()
         let squirrel = app.buttons["squirrel"].firstMatch
-        XCTAssertTrue(squirrel.waitForExistence(timeout: 35))
+        #if arch(x86_64)
+        // Real Vision OCR under a heavily loaded hosted Intel simulator can take
+        // more than 35s. The exact word must still appear before interacting.
+        let recognitionBudget: TimeInterval = 120
+        #else
+        let recognitionBudget: TimeInterval = 35
+        #endif
+        XCTAssertTrue(squirrel.waitForExistence(timeout: recognitionBudget))
         squirrel.tap()
         XCTAssertEqual(app.staticTexts["reader.selectedWord"].label, "squirrel")
         XCTAssertTrue(app.buttons["reader.replay"].isHittable)
