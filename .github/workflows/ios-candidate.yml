@@ -1,6 +1,11 @@
 name: SenLearn iOS candidate checks
 on:
   workflow_dispatch:
+    inputs:
+      full_evidence:
+        description: Keep complete successful xcresult bundles for spot checking
+        type: boolean
+        default: false
   push:
     branches: [codex/senlearn-roadmap, dev]
     paths: ['SenLearn/**', 'SenLearnTests/**', 'SenLearnUITests/**', 'Models/kokoro.lock.json', 'Packages/KokoroRuntime/**', 'SenLearn.xcodeproj/**', 'Config/**', 'scripts/**', '.github/workflows/ios-candidate.yml']
@@ -26,6 +31,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Test compact result validation and screenshot checks
+        run: python3 -m unittest discover -s scripts -p test_ci_evidence.py
       - name: Verify Xcode and pinned build assets
         run: |
           xcodebuild -version
@@ -79,11 +86,38 @@ jobs:
             -derivedDataPath "${RUNNER_TEMP}/SenLearn-DD" \
             -resultBundlePath "${RUNNER_TEMP}/SenLearn-${{ matrix.device }}-ui.xcresult" \
             -parallel-testing-enabled NO -only-testing:SenLearnUITests CODE_SIGNING_ALLOWED=NO test-without-building
-      - name: Upload actual test result bundle
-        if: always()
+      - name: Verify actual test cases and export compact result evidence
+        if: always() && steps.build.outcome == 'success'
+        id: evidence
+        env:
+          TEST_DEVICE: ${{ steps.device.outputs.udid }}
+          DEVICE_NAME: ${{ steps.device.outputs.name }}
+          DEVICE_CLASS: ${{ matrix.device }}
+          RUNNER_LABEL: ${{ matrix.runner }}
+        run: |
+          python3 scripts/collect_ci_evidence.py --root . --metadata "$RUNNER_TEMP" \
+            --output "$RUNNER_TEMP/SenLearn-evidence" --device-class "$DEVICE_CLASS" \
+            --device-name "$DEVICE_NAME" --udid "$TEST_DEVICE" --runner "$RUNNER_LABEL"
+      - name: Upload compact actual test result evidence
+        if: steps.evidence.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: SenLearn-${{ matrix.device }}-${{ matrix.runner }}-${{ github.sha }}
+          name: SenLearn-${{ matrix.device }}-${{ matrix.runner }}-${{ github.sha }}-${{ github.run_attempt }}-summary
+          path: ${{ runner.temp }}/SenLearn-evidence/summary.json
+          if-no-files-found: error
+      - name: Upload actual UI screenshots and attachment manifest
+        if: steps.evidence.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: SenLearn-${{ matrix.device }}-${{ matrix.runner }}-${{ github.sha }}-${{ github.run_attempt }}-screenshots
+          path: ${{ runner.temp }}/SenLearn-evidence/screenshots
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload complete actual result bundles on failure or requested spot check
+        if: always() && (failure() || cancelled() || inputs.full_evidence == true)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: SenLearn-${{ matrix.device }}-${{ matrix.runner }}-${{ github.sha }}-${{ github.run_attempt }}-full
           path: |
             ${{ runner.temp }}/SenLearn-${{ matrix.device }}-unit.xcresult
             ${{ runner.temp }}/SenLearn-${{ matrix.device }}-ui.xcresult
