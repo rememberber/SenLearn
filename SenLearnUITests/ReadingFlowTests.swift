@@ -104,7 +104,10 @@ final class ReadingFlowTests: XCTestCase {
         XCTAssertEqual(app.staticTexts["reader.selectedWord"].label, "squirrel")
         XCTAssertTrue(app.buttons["reader.replay"].isHittable)
         capture("reader-compact", app)
-        if app.buttons["停止"].exists { app.buttons["停止"].tap() }
+        // A short word may finish between an accessibility query and tap.
+        // Wait for the transient playback control to be gone rather than
+        // attempting a stop action which this settings test does not require.
+        waitForPlaybackToSettle(app.buttons["停止"])
         let settingsButton = app.buttons["reader.settings"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 10))
         XCTAssertTrue(settingsButton.isHittable)
@@ -141,12 +144,12 @@ final class ReadingFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["reader.sentence"].isEnabled)
         app.buttons["reader.sentence"].tap()
         capture("reader-forest", app)
-        if app.buttons["停止"].exists { app.buttons["停止"].tap() }
+        // Page navigation owns cancellation of the previous page's speech.
         app.buttons["reader.next"].tap()
         let tiny = app.buttons["tiny"].firstMatch
         XCTAssertTrue(tiny.waitForExistence(timeout: 35))
         tiny.tap()
-        if app.buttons["停止"].exists { app.buttons["停止"].tap() }
+        waitForPlaybackToSettle(app.buttons["停止"])
         XCTAssertEqual(app.staticTexts["reader.pageCounter"].label, "2 / 2")
 
         app.buttons["reader.settings"].tap()
@@ -250,7 +253,8 @@ final class ReadingFlowTests: XCTestCase {
         chinese.tap()
         XCTAssertTrue(app.staticTexts["settings.synthesisSummary"].waitForExistence(timeout: 40))
         capture("kokoro-settings", app)
-        if app.buttons["停止试听"].exists { app.buttons["停止试听"].tap() }
+        // Starting the next preview owns cancellation of the preceding one.
+        // Do not race the disappearing optional stop control.
         app.buttons["settings.testEnglish"].tap()
         styles.buttons["清亮女声"].tap()
         XCTAssertFalse(app.buttons["停止试听"].exists, "Changing style must stop the previous preview.")
@@ -266,6 +270,13 @@ final class ReadingFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["中文和英文声音已随应用安装，可直接离线朗读。"].exists)
         XCTAssertTrue(app.staticTexts["声音稍亮一些，轻快清晰。"].exists)
         app.segmentedControls["settings.voiceStyle"].buttons["童趣女声"].tap()
+    }
+
+    @MainActor
+    private func waitForPlaybackToSettle(_ stopControl: XCUIElement) {
+        let finished = NSPredicate(format: "exists == false")
+        expectation(for: finished, evaluatedWith: stopControl)
+        waitForExpectations(timeout: 40)
     }
 
     @MainActor
