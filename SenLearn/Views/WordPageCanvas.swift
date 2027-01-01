@@ -6,6 +6,7 @@ struct WordPageCanvas: UIViewRepresentable {
     var page: BookPage
     var imageURL: URL
     var selectedID: UUID?
+    var highlights: [NormalizedRect] = []
     var color: UIColor
     var reduceMotion: Bool = false
     var choosingAnswer: Bool = false
@@ -15,26 +16,36 @@ struct WordPageCanvas: UIViewRepresentable {
 
     func updateUIView(_ view: PageScrollView, context: Context) {
         view.surface.onCandidates = onCandidates
-        view.surface.words = page.lines.flatMap(\.words)
-        view.surface.selectedID = selectedID
-        view.surface.choosingAnswer = choosingAnswer
-        view.surface.selectionColor = color
+        let surface = view.surface
+        let contentChanged = view.lines != page.lines
+        if contentChanged {
+            view.lines = page.lines
+            surface.words = page.lines.flatMap(\.words)
+        }
+        let accessibilityChanged = contentChanged || surface.selectedID != selectedID || surface.choosingAnswer != choosingAnswer
+        let selectionChanged = accessibilityChanged || surface.highlights != highlights || surface.selectionColor != color
+        surface.selectedID = selectedID
+        surface.highlights = highlights
+        surface.choosingAnswer = choosingAnswer
+        surface.selectionColor = color
         view.reduceMotion = reduceMotion
         if view.pageID != page.id || view.imageURL != imageURL {
             view.imageURL = imageURL
             view.pageID = page.id
             view.surface.image = UIImage(contentsOfFile: imageURL.path)
             view.pageSize = CGSize(width: page.pixelWidth, height: page.pixelHeight)
+            surface.setNeedsDisplay()
             view.needsFit = true
             view.setNeedsLayout()
         }
-        view.surface.setNeedsDisplay()
-        view.surface.refreshAccessibility()
+        if selectionChanged { surface.updateHighlights() }
+        if accessibilityChanged { surface.refreshAccessibility() }
     }
 }
 
 final class PageScrollView: UIScrollView, UIScrollViewDelegate {
     let surface = PageSurface()
+    var lines: [RecognizedLine] = []
     var pageID: UUID?
     var imageURL: URL?
     var pageSize: CGSize = .zero
@@ -63,6 +74,10 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
         super.layoutSubviews()
         guard bounds.width > 0, bounds.height > 0, pageSize.width > 0, pageSize.height > 0 else { return }
         if needsFit || previousSize != bounds.size {
+            let preserve = !needsFit && previousSize != .zero && zoomScale > minimumZoomScale * 1.01
+            let relativeZoom = zoomScale / minimumZoomScale
+            let center = CGPoint(x: (contentOffset.x + previousSize.width / 2) / zoomScale,
+                                 y: (contentOffset.y + previousSize.height / 2) / zoomScale)
             needsFit = false
             previousSize = bounds.size
             minimumZoomScale = 0.001
@@ -73,7 +88,14 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
             let fit = min(bounds.width / pageSize.width, bounds.height / pageSize.height)
             minimumZoomScale = fit
             maximumZoomScale = max(fit * 5, 1)
-            zoomScale = fit
+            zoomScale = preserve ? min(maximumZoomScale, fit * relativeZoom) : fit
+            centerPage()
+            let x = center.x * zoomScale - bounds.width / 2
+            let y = center.y * zoomScale - bounds.height / 2
+            contentOffset = preserve
+                ? CGPoint(x: max(-contentInset.left, min(x, contentSize.width - bounds.width + contentInset.right)),
+                          y: max(-contentInset.top, min(y, contentSize.height - bounds.height + contentInset.bottom)))
+                : CGPoint(x: -contentInset.left, y: -contentInset.top)
         }
         centerPage()
     }
@@ -100,7 +122,23 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
     }
 }
 
+/// Touch feedback is immediate. Audio still waits for double-tap disambiguation.
+private final class WordTapRecognizer: UITapGestureRecognizer {
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        guard let surface = view as? PageSurface, let point = touches.first?.location(in: surface) else { return }
+        surface.preview = surface.words.first { surface.wordRect($0).contains(point) }?.id
+    }
+    override func reset() {
+        super.reset()
+        (view as? PageSurface)?.preview = nil
+    }
+}
+
 final class PageSurface: UIView {
+    var highlights: [NormalizedRect] = []
+    fileprivate var preview: UUID? { didSet { updateHighlights() } }
+    private let highlightLayer = CAShapeLayer()
     var image: UIImage?
     var words: [RecognizedWord] = []
     var selectedID: UUID?
@@ -108,7 +146,7 @@ final class PageSurface: UIView {
     var selectionColor: UIColor = .systemGreen
     var onCandidates: (([RecognizedWord]) -> Void)?
     private var wordElements: [UUID: WordAccessibilityElement] = [:]
-    lazy var tapRecognizer = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+    lazy var tapRecognizer: UITapGestureRecognizer = WordTapRecognizer(target: self, action: #selector(tapped(_:)))
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -116,6 +154,7 @@ final class PageSurface: UIView {
         backgroundColor = UIColor(red: 1, green: 0.992, blue: 0.969, alpha: 1)
         layer.cornerRadius = 10
         clipsToBounds = true
+        layer.addSublayer(highlightLayer)
         addGestureRecognizer(tapRecognizer)
         isAccessibilityElement = false
         contentMode = .redraw
@@ -124,16 +163,30 @@ final class PageSurface: UIView {
 
     override func draw(_ rect: CGRect) {
         image?.draw(in: bounds)
-        guard let word = words.first(where: { $0.id == selectedID }) else { return }
-        let target = wordRect(word).insetBy(dx: -3, dy: -3)
-        let path = UIBezierPath(roundedRect: target, cornerRadius: 7)
-        selectionColor.withAlphaComponent(0.17).setFill(); path.fill()
-        selectionColor.withAlphaComponent(0.8).setStroke(); path.lineWidth = 2; path.stroke()
     }
 
-    func wordRect(_ word: RecognizedWord) -> CGRect {
-        CGRect(x: word.bounds.x * bounds.width, y: word.bounds.y * bounds.height,
-               width: word.bounds.width * bounds.width, height: word.bounds.height * bounds.height)
+    func updateHighlights() {
+        var boxes = highlights
+        if let id = preview ?? (boxes.isEmpty ? selectedID : nil),
+           let word = words.first(where: { $0.id == id }) { boxes = [word.bounds] }
+        let path = UIBezierPath()
+        for box in boxes {
+            path.append(UIBezierPath(roundedRect: rect(box).insetBy(dx: -3, dy: -3), cornerRadius: 7))
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        highlightLayer.frame = bounds
+        highlightLayer.path = path.cgPath
+        highlightLayer.fillColor = selectionColor.withAlphaComponent(0.17).cgColor
+        highlightLayer.strokeColor = selectionColor.withAlphaComponent(0.8).cgColor
+        highlightLayer.lineWidth = 2
+        CATransaction.commit()
+    }
+
+    func wordRect(_ word: RecognizedWord) -> CGRect { rect(word.bounds) }
+    private func rect(_ box: NormalizedRect) -> CGRect {
+        CGRect(x: box.x * bounds.width, y: box.y * bounds.height,
+               width: box.width * bounds.width, height: box.height * bounds.height)
     }
 
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
@@ -163,7 +216,7 @@ final class PageSurface: UIView {
             return element
         }
     }
-    override func layoutSubviews() { super.layoutSubviews(); refreshAccessibility() }
+    override func layoutSubviews() { super.layoutSubviews(); updateHighlights(); refreshAccessibility() }
 }
 
 final class WordAccessibilityElement: UIAccessibilityElement {

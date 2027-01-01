@@ -87,18 +87,21 @@ final class WordHuntTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName:suite))
         defer { defaults.removePersistentDomain(forName:suite) }
         let sample = page([word("seed")])
-        let store = ReadingStickerStore(defaults:defaults)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootDirectory: root, legacyDefaults: defaults)
         let incomplete = try XCTUnwrap(WordHuntSession(page:sample))
-        XCTAssertFalse(try store.collect(session:incomplete,bookTitle:"Test"))
+        XCTAssertFalse(try store.updateCollection { $0.collect(session:incomplete,bookTitle:"Test") })
         let session = try completed(sample)
-        XCTAssertTrue(try store.collect(session:session,bookTitle:"Test"))
-        XCTAssertFalse(try store.collect(session:session,bookTitle:"Test"))
-        let reopened = ReadingStickerStore(defaults:defaults)
-        XCTAssertEqual(reopened.stickers.count,1)
-        XCTAssertEqual(reopened.stickers.first?.discoveries,session.discoveries)
+        XCTAssertTrue(try store.updateCollection { $0.collect(session:session,bookTitle:"Test") })
+        XCTAssertFalse(try store.updateCollection { $0.collect(session:session,bookTitle:"Test") })
+        let reopened = LibraryStore(rootDirectory: root, legacyDefaults: defaults)
+        XCTAssertEqual(reopened.collection.stickers.count,1)
+        XCTAssertEqual(reopened.collection.stickers.first?.discoveries,session.discoveries)
         var reRecognized = sample
         reRecognized.lines[0].words = [word("tree")]
-        XCTAssertFalse(try reopened.collect(session:completed(reRecognized),bookTitle:"Test"))
+        let other = try completed(reRecognized)
+        XCTAssertFalse(try reopened.updateCollection { $0.collect(session: other, bookTitle: "Test") })
     }
 
     func testDamagedStickerDataIsPreserved() throws {
@@ -107,9 +110,25 @@ final class WordHuntTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName:suite) }
         let damaged = Data([0,1,2,3])
         defaults.set(damaged,forKey:"learning.readingStickers.v1")
-        let store = ReadingStickerStore(defaults:defaults)
-        XCTAssertThrowsError(try store.collect(session:completed(page([word("seed")])),bookTitle:"Test"))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootDirectory: root, legacyDefaults: defaults)
+        let session = try completed(page([word("seed")]))
+        XCTAssertThrowsError(try store.updateCollection { $0.collect(session: session,bookTitle:"Test") })
         XCTAssertEqual(defaults.data(forKey:"learning.readingStickers.v1"),damaged)
+    }
+
+    func testExistingStickersMigrateOnlyAfterSuccessfulWrite() throws {
+        let suite = "SenLearnTests.WordHunt.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        var legacy = ReadingCollection()
+        legacy.collect(session: try completed(page([word("seed")])), bookTitle: "Test")
+        try defaults.set(JSONEncoder().encode(legacy.stickers), forKey: "learning.readingStickers.v1")
+        XCTAssertEqual(LibraryStore(rootDirectory: root, legacyDefaults: defaults).collection, legacy)
+        XCTAssertNil(defaults.data(forKey: "learning.readingStickers.v1"))
+        XCTAssertEqual(LibraryStore(rootDirectory: root).collection, legacy)
     }
 
     func testStoppedSpeechDoesNotSignalNaturalCompletion() async {

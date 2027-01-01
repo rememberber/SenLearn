@@ -7,6 +7,8 @@ import SQLite3
 @MainActor
 final class LibraryStore: ObservableObject {
     @Published private(set) var books: [Book] = []
+    @Published private(set) var collection = ReadingCollection()
+    private var collectionReadable = true
     @Published var errorMessage: String?
     private(set) var isAvailable = false
 
@@ -16,7 +18,7 @@ final class LibraryStore: ObservableObject {
     // SQLite access is confined to the main actor; deinit only closes the handle.
     nonisolated(unsafe) private var database: OpaquePointer?
 
-    init(rootDirectory: URL? = nil) {
+    init(rootDirectory: URL? = nil, legacyDefaults: UserDefaults? = nil) {
         let defaultRoot = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("SenLearn", isDirectory: true)
         let root = rootDirectory ?? defaultRoot
@@ -32,6 +34,12 @@ final class LibraryStore: ObservableObject {
             try FileManager.default.createDirectory(at: sourcesDirectory, withIntermediateDirectories: true)
             books = sorted(loadedBooks)
             isAvailable = true
+            do {
+                try loadCollection(legacyDefaults ?? (rootDirectory == nil ? .standard : nil))
+            } catch {
+                collectionReadable = false
+                errorMessage = StoreError.collection.localizedDescription
+            }
         } catch {
             // Never replace an unreadable database with an empty library.
             if let database { sqlite3_close(database) }
@@ -58,7 +66,7 @@ final class LibraryStore: ObservableObject {
         try recordingErrors {
             try requireAvailable()
             guard !material.pages.isEmpty else { throw StoreError.noPages }
-            guard material.pages.allSatisfy({ !$0.imageData.isEmpty && $0.pixelWidth > 0 && $0.pixelHeight > 0 }) else {
+            guard material.pages.allSatisfy({ ($0.stagedImage != nil || !$0.imageData.isEmpty) && $0.pixelWidth > 0 && $0.pixelHeight > 0 }) else {
                 throw StoreError.invalidImage
             }
 
@@ -73,22 +81,27 @@ final class LibraryStore: ObservableObject {
             var writtenFiles: [URL] = []
             do {
                 for page in material.pages {
-                    let filename = "\(UUID().uuidString).\(imageExtension(for: page.imageData))"
+                    let ext = page.stagedImage == nil ? imageExtension(for: page.imageData) : "jpg"
+                    let filename = "\(UUID().uuidString).\(ext)"
                     let imageURL = imagesDirectory.appendingPathComponent(filename)
                     // Record before writing so partially created files are rolled back too.
                     writtenFiles.append(imageURL)
-                    try page.imageData.write(to: imageURL, options: .atomic)
+                    if let staged = page.stagedImage {
+                        try FileManager.default.moveItem(at: staged, to: imageURL)
+                    } else { try page.imageData.write(to: imageURL, options: .atomic) }
                     importedBook.pages.append(BookPage(
                         imageFilename: filename,
                         pixelWidth: page.pixelWidth,
                         pixelHeight: page.pixelHeight
                     ))
                 }
-                if let data = material.originalData {
+                if material.stagedOriginal != nil || material.originalData != nil {
                     let filename = "\(UUID().uuidString).\(sourceExtension(material.originalExtension))"
                     let sourceURL = sourcesDirectory.appendingPathComponent(filename)
                     writtenFiles.append(sourceURL)
-                    try data.write(to: sourceURL, options: .atomic)
+                    if let staged = material.stagedOriginal {
+                        try FileManager.default.moveItem(at: staged, to: sourceURL)
+                    } else { try material.originalData?.write(to: sourceURL, options: .atomic) }
                     importedBook.sourceFilenames.append(filename)
                 }
                 try saveBook(importedBook)
@@ -155,7 +168,19 @@ final class LibraryStore: ObservableObject {
             guard updatedBook.pages.indices.contains(index) else { throw StoreError.invalidPageIndex }
             updatedBook.currentPageIndex = index
             updatedBook.lastOpenedAt = Date()
-            try saveBook(updatedBook)
+            try transaction {
+                let statement = try prepare("""
+                    INSERT INTO positions (id, page, opened) VALUES (?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET page = excluded.page, opened = excluded.opened;
+                    """)
+                defer { sqlite3_finalize(statement) }
+                try bind(bookID.uuidString, to: statement, at: 1)
+                guard sqlite3_bind_int64(statement, 2, Int64(index)) == SQLITE_OK,
+                      sqlite3_bind_double(statement, 3, updatedBook.lastOpenedAt.timeIntervalSinceReferenceDate) == SQLITE_OK else {
+                    throw databaseError()
+                }
+                try step(statement)
+            }
             publish(updatedBook)
         }
     }
@@ -194,11 +219,19 @@ final class LibraryStore: ObservableObject {
         let result = sqlite3_open_v2(url.path, &database, SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nil)
         guard result == SQLITE_OK else { throw databaseError() }
         sqlite3_busy_timeout(database, 3_000)
+        try execute("PRAGMA foreign_keys = ON;")
         try execute("CREATE TABLE IF NOT EXISTS books (id TEXT PRIMARY KEY NOT NULL, json BLOB NOT NULL);")
+        try execute("""
+            CREATE TABLE IF NOT EXISTS positions (
+                id TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+                page INTEGER NOT NULL, opened REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS learning (id INTEGER PRIMARY KEY, json BLOB NOT NULL);
+            """)
     }
 
     private func loadBooks() throws -> [Book] {
-        let statement = try prepare("SELECT id, json FROM books;")
+        let statement = try prepare("SELECT books.id, json, page, opened FROM books LEFT JOIN positions ON books.id = positions.id;")
         defer { sqlite3_finalize(statement) }
         var loaded: [Book] = []
         while true {
@@ -210,7 +243,12 @@ final class LibraryStore: ObservableObject {
                 let length = Int(sqlite3_column_bytes(statement, 1))
                 guard length > 0 else { throw StoreError.invalidStoredData }
                 let data = Data(bytes: blob, count: length)
-                let book = try JSONDecoder().decode(Book.self, from: data)
+                var book = try JSONDecoder().decode(Book.self, from: data)
+                // Older rows carry the last position in their book JSON.
+                if sqlite3_column_type(statement, 2) != SQLITE_NULL {
+                    book.currentPageIndex = Int(sqlite3_column_int64(statement, 2))
+                    book.lastOpenedAt = Date(timeIntervalSinceReferenceDate: sqlite3_column_double(statement, 3))
+                }
                 guard book.id.uuidString == id else { throw StoreError.invalidStoredData }
                 try validate(book)
                 loaded.append(book)
@@ -222,20 +260,66 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    private func loadCollection(_ defaults: UserDefaults?) throws {
+        let statement = try prepare("SELECT json FROM learning WHERE id = 1;")
+        defer { sqlite3_finalize(statement) }
+        switch sqlite3_step(statement) {
+        case SQLITE_ROW:
+            guard let blob = sqlite3_column_blob(statement, 0) else { throw StoreError.collection }
+            let data = Data(bytes: blob, count: Int(sqlite3_column_bytes(statement, 0)))
+            collection = try JSONDecoder().decode(ReadingCollection.self, from: data)
+        case SQLITE_DONE:
+            let key = "learning.readingStickers.v1"
+            if let defaults, defaults.object(forKey: key) != nil {
+                guard let data = defaults.data(forKey: key) else { throw StoreError.collection }
+                let stickers = try JSONDecoder().decode([ReadingSticker].self, from: data)
+                try updateCollection { $0.stickers = stickers }
+                defaults.removeObject(forKey: key)
+            }
+        default: throw databaseError()
+        }
+    }
+
+    @discardableResult
+    func updateCollection<T>(_ change: (inout ReadingCollection) -> T) throws -> T {
+        try requireAvailable()
+        guard collectionReadable else { throw StoreError.collection }
+        var next = collection
+        let result = change(&next)
+        if next != collection {
+            try writeCollection(next)
+            collection = next
+        }
+        return result
+    }
+
+    private func writeCollection(_ value: ReadingCollection) throws {
+        let statement = try prepare("INSERT OR REPLACE INTO learning (id,json) VALUES (1,?);")
+        defer { sqlite3_finalize(statement) }
+        try bind(JSONEncoder().encode(value), to: statement, at: 1)
+        try step(statement)
+    }
+
     private func saveBook(_ book: Book) throws {
+        try transaction { try writeBook(book) }
+    }
+
+    private func writeBook(_ book: Book) throws {
         try validate(book)
         let data = try JSONEncoder().encode(book)
+        let statement = try prepare("INSERT INTO books (id, json) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET json = excluded.json;")
+        defer { sqlite3_finalize(statement) }
+        try bind(book.id.uuidString, to: statement, at: 1)
+        try bind(data, to: statement, at: 2)
+        try step(statement)
+    }
+
+    private func bind(_ data: Data, to statement: OpaquePointer, at index: Int32) throws {
         guard data.count <= Int(Int32.max) else { throw StoreError.invalidStoredData }
-        try transaction {
-            let statement = try prepare("INSERT INTO books (id, json) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET json = excluded.json;")
-            defer { sqlite3_finalize(statement) }
-            try bind(book.id.uuidString, to: statement, at: 1)
-            let result = data.withUnsafeBytes { buffer in
-                sqlite3_bind_blob(statement, 2, buffer.baseAddress, Int32(buffer.count), unsafeBitCast(-1, to: sqlite3_destructor_type.self))
-            }
-            guard result == SQLITE_OK else { throw databaseError() }
-            try step(statement)
+        let result = data.withUnsafeBytes { buffer in
+            sqlite3_bind_blob(statement, index, buffer.baseAddress, Int32(buffer.count), unsafeBitCast(-1, to: sqlite3_destructor_type.self))
         }
+        guard result == SQLITE_OK else { throw databaseError() }
     }
 
     private func transaction(_ body: () throws -> Void) throws {
@@ -365,11 +449,12 @@ final class LibraryStore: ObservableObject {
 
     private enum StoreError: LocalizedError {
         case unavailable, noPages, invalidImage, bookNotFound, pageNotFound, invalidPageIndex
-        case emptyTitle, invalidBounds, invalidStoredData, pageChanged
+        case collection, emptyTitle, invalidBounds, invalidStoredData, pageChanged
         case database(String)
 
         var errorDescription: String? {
             switch self {
+            case .collection: "阅读森林暂时无法读取，原记录已保留。"
             case .unavailable: "书架暂时无法使用，请保留资料并重新打开应用。"
             case .noPages: "没有可导入的页面。"
             case .invalidImage: "页面图片或尺寸无效。"
@@ -383,5 +468,50 @@ final class LibraryStore: ObservableObject {
             case .database(let detail): "资料保存失败：\(detail)"
             }
         }
+    }
+}
+
+extension LibraryStore {
+    func exportBackup(to url: URL) async throws {
+        try requireAvailable()
+        guard collectionReadable else { throw StoreError.collection }
+        try await LibraryArchive(books: books, collection: collection)
+            .write(to: url, images: imagesDirectory, sources: sourcesDirectory)
+    }
+
+    func restoreBackup(from url: URL) async throws -> Int {
+        try requireAvailable()
+        guard collectionReadable else { throw StoreError.collection }
+        let staging = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let archive = try await LibraryArchive.read(from: url, staging: staging)
+        try Task.checkCancellation()
+        let additions = archive.books.filter { book(id: $0.id) == nil }
+        var merged = collection
+        merged.merge(archive.collection)
+        var moved: [URL] = []
+        func install(_ name: String, at directory: URL) throws {
+            let destination = directory.appendingPathComponent(name)
+            try FileManager.default.moveItem(at: staging.appendingPathComponent(name), to: destination)
+            moved.append(destination)
+        }
+        do {
+            for book in additions {
+                try validate(book)
+                for page in book.pages { try install(page.imageFilename, at: imagesDirectory) }
+                for name in book.sourceFilenames { try install(name, at: sourcesDirectory) }
+            }
+            try transaction {
+                for book in additions { try writeBook(book) }
+                try writeCollection(merged)
+            }
+        } catch {
+            for file in moved { try? FileManager.default.removeItem(at: file) }
+            throw error
+        }
+        collection = merged
+        books = sorted(books + additions)
+        return additions.count
     }
 }

@@ -6,6 +6,8 @@ struct LibraryView: View {
     let onOpen: (UUID) -> Void
     let onAdd: () -> Void
     let onSample: () -> Void
+    let onForest: () -> Void
+    let onBackup: () -> Void
     let onSettings: () -> Void
     @State private var removing: Book?
     @State private var renaming: Book?
@@ -19,6 +21,10 @@ struct LibraryView: View {
                     HStack {
                         LeafBrand(theme: theme)
                         Spacer()
+                        RoundTool(title: "阅读森林", symbol: "leaf", theme: theme, action: onForest)
+                            .accessibilityIdentifier("library.forest")
+                        RoundTool(title: "备份与恢复", symbol: "externaldrive", theme: theme, action: onBackup)
+                            .disabled(!library.isAvailable).accessibilityIdentifier("library.backup")
                         RoundTool(title: "设置", symbol: "slider.horizontal.3", theme: theme, action: onSettings)
                             .accessibilityIdentifier("library.settings")
                     }

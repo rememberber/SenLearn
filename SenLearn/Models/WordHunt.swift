@@ -1,5 +1,4 @@
 import Foundation
-import Combine
 
 /// A short, optional game over real OCR words. Listening is unlocked only by
 /// a successful, natural speech completion, never by a stop or a failed request.
@@ -79,42 +78,50 @@ struct ReadingSticker: Identifiable, Codable, Equatable {
     let discoveries: [WordHuntSession.Discovery]
 }
 
-@MainActor
-final class ReadingStickerStore: ObservableObject {
-    @Published private(set) var stickers: [ReadingSticker] = []
-    private let defaults: UserDefaults
-    private let key = "learning.readingStickers.v1"
-    private var unreadable = false
+struct SavedWord: Codable, Identifiable, Equatable {
+    let text: String
+    let sentence: String
+    let bookTitle: String
+    let pageNumber: Int
+    var nextReview = Date()
+    var streak = 0
+    var id: String { Self.key(text) }
 
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        if let data = defaults.data(forKey: key) {
-            do { stickers = try JSONDecoder().decode([ReadingSticker].self, from: data) }
-            catch { unreadable = true }
-        }
+    static func key(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
+}
+
+struct ReadingCollection: Codable, Equatable {
+    var stickers: [ReadingSticker] = []
+    var words: [SavedWord] = []
 
     @discardableResult
-    func collect(session: WordHuntSession, bookTitle: String) throws -> Bool {
-        guard session.phase == .complete, !session.discoveries.isEmpty else { return false }
-        guard !unreadable else { throw StoreError.unreadable }
-        guard !stickers.contains(where: { $0.id == session.pageID }) else { return false }
-        let next = stickers + [ReadingSticker(id: session.pageID, bookTitle: bookTitle,
-                                             collectedAt: Date(), discoveries: session.discoveries)]
-        let data = try JSONEncoder().encode(next)
-        defaults.set(data, forKey: key)
-        guard defaults.data(forKey: key) == data else { throw StoreError.unavailable }
-        stickers = next
+    mutating func collect(session: WordHuntSession, bookTitle: String) -> Bool {
+        guard session.phase == .complete, !session.discoveries.isEmpty,
+              !stickers.contains(where: { $0.id == session.pageID }) else { return false }
+        stickers.append(ReadingSticker(id: session.pageID, bookTitle: bookTitle,
+                                       collectedAt: Date(), discoveries: session.discoveries))
         return true
     }
 
-    private enum StoreError: LocalizedError {
-        case unreadable, unavailable
-        var errorDescription: String? {
-            switch self {
-            case .unreadable: "贴纸记录暂时无法读取，原记录已保留。"
-            case .unavailable: "这次的贴纸暂时无法保存，仍可继续阅读。"
-            }
-        }
+    mutating func toggle(_ word: SavedWord) {
+        if let index = words.firstIndex(where: { $0.id == word.id }) { words.remove(at: index) }
+        else if !word.id.isEmpty { words.insert(word, at: 0) }
+    }
+
+    mutating func review(_ id: String, remembered: Bool, now: Date = Date()) {
+        guard let index = words.firstIndex(where: { $0.id == id }) else { return }
+        let days = [1, 3, 7, 14, 30]
+        let streak = remembered ? min(words[index].streak, days.count - 1) + 1 : 0
+        words[index].streak = streak
+        words[index].nextReview = streak == 0 ? now : Calendar.current.date(byAdding: .day, value: days[streak - 1], to: now) ?? now
+    }
+
+    mutating func merge(_ other: ReadingCollection) {
+        var pages = Set(stickers.map(\.id))
+        var keys = Set(words.map(\.id))
+        stickers += other.stickers.filter { pages.insert($0.id).inserted }
+        words += other.words.filter { keys.insert($0.id).inserted }
     }
 }

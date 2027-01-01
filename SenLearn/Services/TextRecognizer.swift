@@ -2,6 +2,12 @@ import Foundation
 import NaturalLanguage
 import Vision
 
+struct ReadingSentence: Equatable, Sendable {
+    var text: String
+    var wordIDs: Set<UUID> = []
+    var boxes: [NormalizedRect] = []
+}
+
 actor TextRecognizer {
     enum RecognitionError: LocalizedError {
         case unreadableImage
@@ -15,7 +21,7 @@ actor TextRecognizer {
         }
     }
 
-    func recognize(imageURL: URL) throws -> [RecognizedLine] {
+    func recognize(imageURL: URL) async throws -> [RecognizedLine] {
         try Task.checkCancellation()
         guard FileManager.default.isReadableFile(atPath: imageURL.path) else { throw RecognitionError.unreadableImage }
         let request = VNRecognizeTextRequest()
@@ -28,7 +34,9 @@ actor TextRecognizer {
         request.automaticallyDetectsLanguage = true
         request.usesLanguageCorrection = true
         let handler = VNImageRequestHandler(url: imageURL, orientation: .up)
-        try handler.perform([request])
+        try await withTaskCancellationHandler {
+            try handler.perform([request])
+        } onCancel: { request.cancel() }
         try Task.checkCancellation()
         let lines = (request.results ?? []).compactMap { observation -> RecognizedLine? in
             guard let candidate = observation.topCandidates(1).first,
@@ -83,52 +91,54 @@ actor TextRecognizer {
         }
     }
 
-    /// Looks up the occurrence by word ID so repeated words select the right sentence.
     nonisolated static func sentence(containing wordID: UUID, in lines: [RecognizedLine]) -> String {
-        guard let targetLine = lines.firstIndex(where: { $0.words.contains { $0.id == wordID } }) else { return "" }
-        // A distant heading or caption is not part of the tapped paragraph.
-        func separated(_ before: RecognizedLine, _ after: RecognizedLine) -> Bool {
-            let gap = after.bounds.y - before.bounds.y - before.bounds.height
-            return gap > max(0.035, max(before.bounds.height, after.bounds.height) * 1.5)
+        sentences(in: lines).first { $0.wordIDs.contains(wordID) }?.text ?? ""
+    }
+
+    /// Tokenize once per paragraph. Keep UTF-16 offsets so two occurrences of
+    /// the same spelling, even on the same line, retain different geometry.
+    nonisolated static func sentences(in lines: [RecognizedLine]) -> [ReadingSentence] {
+        var paragraphs: [[RecognizedLine]] = []
+        for line in lines {
+            if let prior = paragraphs.last?.last,
+               line.bounds.y - prior.bounds.y - prior.bounds.height <= max(0.035, max(prior.bounds.height, line.bounds.height) * 1.5) {
+                paragraphs[paragraphs.count - 1].append(line)
+            } else { paragraphs.append([line]) }
         }
-        var start = targetLine
-        var end = targetLine
-        while start > 0 && !separated(lines[start - 1], lines[start]) { start -= 1 }
-        while end + 1 < lines.count && !separated(lines[end], lines[end + 1]) { end += 1 }
-        var documentText = ""
-        var targetOffset: Int?
-        var fallback = ""
-        for line in lines[start...end] {
-            if !documentText.isEmpty {
-                let joinsChinese = documentText.last.map(isHanCharacter) == true && line.text.first.map(isHanCharacter) == true
-                if !joinsChinese { documentText += " " }
-            }
-            let lineOffset = documentText.utf16.count
-            var searchStart = line.text.startIndex
-            for word in line.words {
-                guard let range = line.text.range(of: word.text, range: searchStart..<line.text.endIndex) else {
-                    if word.id == wordID { fallback = line.text }
-                    continue
+        return paragraphs.flatMap { paragraph -> [ReadingSentence] in
+            var text = ""
+            var spans: [(range: Range<Int>, word: UUID?, box: NormalizedRect)] = []
+            for line in paragraph {
+                if !text.isEmpty && !(text.last.map(isHanCharacter) == true && line.text.first.map(isHanCharacter) == true) {
+                    text += " "
                 }
-                if word.id == wordID {
-                    targetOffset = lineOffset + range.lowerBound.utf16Offset(in: line.text)
-                    fallback = line.text
+                let base = text.utf16.count
+                text += line.text
+                if line.words.isEmpty {
+                    // A corrected line still has valid line geometry, but no word geometry.
+                    spans.append((base..<text.utf16.count, nil, line.bounds))
                 }
-                searchStart = range.upperBound
+                var start = line.text.startIndex
+                for word in line.words {
+                    guard let range = line.text.range(of: word.text, range: start..<line.text.endIndex) else { continue }
+                    let offset = base + range.lowerBound.utf16Offset(in: line.text)
+                    spans.append((offset..<(offset + line.text[range].utf16.count), word.id, word.bounds))
+                    start = range.upperBound
+                }
             }
-            documentText += line.text
+            let tokenizer = NLTokenizer(unit: .sentence)
+            tokenizer.string = text
+            var result: [ReadingSentence] = []
+            tokenizer.enumerateTokens(in: text.startIndex..<text.endIndex) { range, _ in
+                let value = text[range].trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !value.isEmpty else { return true }
+                let offsets = range.lowerBound.utf16Offset(in: text)..<range.upperBound.utf16Offset(in: text)
+                let matches = spans.filter { $0.range.overlaps(offsets) }
+                result.append(ReadingSentence(text: value, wordIDs: Set(matches.compactMap(\.word)), boxes: matches.map(\.box)))
+                return true
+            }
+            return result
         }
-        guard let targetOffset, targetOffset < documentText.utf16.count else { return fallback }
-        let targetIndex = String.Index(utf16Offset: targetOffset, in: documentText)
-        let tokenizer = NLTokenizer(unit: .sentence)
-        tokenizer.string = documentText
-        var result = fallback
-        tokenizer.enumerateTokens(in: documentText.startIndex..<documentText.endIndex) { range, _ in
-            guard range.contains(targetIndex) else { return true }
-            result = String(documentText[range]).trimmingCharacters(in: .whitespacesAndNewlines)
-            return false
-        }
-        return result
     }
 
     private nonisolated static func isHanCharacter(_ character: Character) -> Bool {

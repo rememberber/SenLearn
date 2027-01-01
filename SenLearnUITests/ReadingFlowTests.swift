@@ -50,6 +50,13 @@ final class ReadingFlowTests: XCTestCase {
         XCTAssertFalse(app.buttons["hunt.exit"].exists,"Changing the page discards old questions.")
         app.buttons["tiny"].firstMatch.tap()
         XCTAssertEqual(app.staticTexts["reader.selectedWord"].label,"tiny")
+        app.buttons["reader.back"].tap()
+        app.buttons["library.forest"].tap()
+        let stickers = app.segmentedControls.buttons.matching(NSPredicate(format: "label CONTAINS %@", "小贴纸")).firstMatch
+        XCTAssertTrue(stickers.waitForExistence(timeout: 5))
+        XCTAssertTrue(stickers.label.contains("1"))
+        stickers.tap()
+        XCTAssertTrue(app.staticTexts["Forest Friends · 示例"].waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -220,6 +227,53 @@ final class ReadingFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["中文和英文声音已随应用安装，可直接离线朗读。"].exists)
         XCTAssertTrue(app.staticTexts["声音稍亮一些，轻快清晰。"].exists)
         app.segmentedControls["settings.voiceStyle"].buttons["童趣女声"].tap()
+    }
+
+    @MainActor
+    func testFavoriteReviewFocusAndDirectory() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--reset-library"]
+        app.launch()
+        let sample = app.buttons["library.sample"]
+        XCTAssertTrue(sample.waitForExistence(timeout: 15))
+        for _ in 0..<4 where !sample.isHittable { app.swipeUp() }
+        sample.tap()
+        let word = app.buttons["squirrel"].firstMatch
+        XCTAssertTrue(word.waitForExistence(timeout: 40))
+        word.tap()
+        let star = app.buttons["reader.favorite"]
+        XCTAssertTrue(star.waitForExistence(timeout: 5))
+        star.tap()
+        XCTAssertEqual(star.label, "取消收藏")
+        let more = app.buttons["reader.more"]
+        more.tap()
+        app.buttons["reader.focus"].tap()
+        XCTAssertTrue(app.buttons["reader.exitFocus"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["reader.word"].exists)
+        app.buttons["reader.exitFocus"].tap()
+        more.tap()
+        app.buttons["reader.forest"].tap()
+        XCTAssertTrue(app.buttons["forest.review"].waitForExistence(timeout: 5))
+        app.buttons["forest.review"].tap()
+        app.buttons["review.reveal"].tap()
+        app.buttons["review.remember"].tap()
+        XCTAssertTrue(app.buttons["回到生词本"].waitForExistence(timeout: 5))
+        app.buttons["回到生词本"].tap()
+        app.buttons["完成"].tap()
+        XCTAssertTrue(more.waitForExistence(timeout: 5))
+        if app.frame.width <= 760 {
+            more.tap()
+            app.buttons["reader.directory"].tap()
+            XCTAssertTrue(app.buttons["directory.1"].waitForExistence(timeout: 5))
+            app.buttons["directory.1"].tap()
+            XCTAssertEqual(app.staticTexts["reader.pageCounter"].label, "2 / 2")
+        }
+        app.buttons["reader.back"].tap()
+        app.buttons["library.backup"].tap()
+        XCTAssertTrue(app.buttons["backup.export"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["backup.restore"].exists)
     }
 
     @MainActor

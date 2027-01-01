@@ -39,6 +39,9 @@ final class SpeechPlayer: NSObject, ObservableObject {
     }
     @Published private(set) var synthesisSummary: String?
     private let kokoro = KokoroEngine()
+    @Published private(set) var speakingSentence: ReadingSentence?
+    private var systemSentences: [(offset: Int, sentence: ReadingSentence)] = []
+    private var synthesisTask: Task<SynthesizedSpeech, Error>?
     private var offlineTask: Task<Void, Never>?
     private var offlineRequestID: UUID?
     private var audioPlayer: AVAudioPlayer?
@@ -111,6 +114,11 @@ final class SpeechPlayer: NSObject, ObservableObject {
     }
 
     func speak(_ text: String, onFinished: (() -> Void)? = nil) {
+        speak([ReadingSentence(text: text.trimmingCharacters(in: .whitespacesAndNewlines))], onFinished: onFinished)
+    }
+
+    func speak(_ sentences: [ReadingSentence], onFinished: (() -> Void)? = nil) {
+        let text = sentences.map(\.text).joined(separator: "\n")
         // Clear identity before stopping: delayed callbacks from a previous tap cannot
         // alter the new selection's playback state.
         stop()
@@ -125,7 +133,7 @@ final class SpeechPlayer: NSObject, ObservableObject {
             return
         }
         if engine == .kokoro {
-            speakOffline(trimmed)
+            speakOffline(sentences)
             return
         }
         guard let voice = availableVoice(language: language) else {
@@ -138,6 +146,11 @@ final class SpeechPlayer: NSObject, ObservableObject {
         if synthesizer == nil {
             synthesizer = AVSpeechSynthesizer()
             synthesizer?.delegate = self
+        }
+        var offset = 0
+        systemSentences = sentences.map { sentence in
+            defer { offset += sentence.text.utf16.count + 1 }
+            return (offset, sentence)
         }
         let utterance = AVSpeechUtterance(string: trimmed)
         utterance.voice = voice
@@ -186,6 +199,10 @@ final class SpeechPlayer: NSObject, ObservableObject {
     func stop() {
         onPlaybackFinished = nil
         offlineRequestID = nil
+        speakingSentence = nil
+        systemSentences = []
+        synthesisTask?.cancel()
+        synthesisTask = nil
         offlineTask?.cancel()
         offlineTask = nil
         audioPlayer?.stop()
@@ -209,7 +226,10 @@ final class SpeechPlayer: NSObject, ObservableObject {
         if offlineRequestID != nil, isSpeaking {
             isPaused.toggle()
             if isPaused { audioPlayer?.pause() }
-            else { audioPlayer?.play() }
+            else if let audioPlayer, !audioPlayer.play() {
+                stop()
+                statusMessage = PlaybackError.failed.localizedDescription
+            }
             return
         }
         guard activeUtteranceID != nil, isSpeaking else { return }
@@ -220,7 +240,7 @@ final class SpeechPlayer: NSObject, ObservableObject {
         }
     }
 
-    private func speakOffline(_ text: String) {
+    private func speakOffline(_ sentences: [ReadingSentence]) {
         let requestID = UUID()
         offlineRequestID = requestID
         let speed = rate
@@ -230,15 +250,30 @@ final class SpeechPlayer: NSObject, ObservableObject {
         offlineTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                let chunks = KokoroEngine.chunks(for: text)
-                for chunk in chunks {
-                    let result = try await kokoro.synthesize(text: chunk, speed: speed, style: style)
+                try Task.checkCancellation()
+                let chunks = sentences.flatMap { sentence in
+                    KokoroEngine.chunks(for: sentence.text).map { (text: $0, sentence: sentence) }
+                }
+                guard !chunks.isEmpty else { throw PlaybackError.failed }
+                func synthesize(_ index: Int) -> Task<SynthesizedSpeech, Error> {
+                    let chunk = chunks[index].text
+                    return Task { [kokoro] in
+                        try await kokoro.synthesize(text: chunk, speed: speed, style: style)
+                    }
+                }
+                synthesisTask = synthesize(0)
+                for (index, chunk) in chunks.enumerated() {
+                    guard let pending = synthesisTask else { throw CancellationError() }
+                    let result = try await pending.value
                     try Task.checkCancellation()
                     guard offlineRequestID == requestID else { throw CancellationError() }
                     synthesisSummary = String(format: "准备 %.2f 秒 · 音频 %.1f 秒%@", result.elapsed, result.audio.duration, result.cached ? " · 已缓存" : "")
                     let player = try await preparePlayer(result)
                     try Task.checkCancellation()
                     guard offlineRequestID == requestID else { throw CancellationError() }
+                    // Exactly one look-ahead, owned and cancelled by this playback request.
+                    synthesisTask = index + 1 < chunks.count ? synthesize(index + 1) : nil
+                    speakingSentence = chunk.sentence
                     player.delegate = self
                     audioPlayer = player
                     statusMessage = nil
@@ -250,10 +285,12 @@ final class SpeechPlayer: NSObject, ObservableObject {
                             continuation.resume(throwing: PlaybackError.failed)
                         }
                     }
+                    try Task.checkCancellation()
+                    guard offlineRequestID == requestID else { throw CancellationError() }
                     audioPlayer = nil
                 }
                 guard offlineRequestID == requestID else { return }
-                offlineRequestID = nil; offlineTask = nil
+                offlineRequestID = nil; offlineTask = nil; speakingSentence = nil
                 isSpeaking = false; isPaused = false; statusMessage = nil
                 deactivateAudioSession()
                 let finished = onPlaybackFinished
@@ -332,6 +369,7 @@ final class SpeechPlayer: NSObject, ObservableObject {
 
     private func didStart(id: ObjectIdentifier) {
         guard activeUtteranceID == id else { return }
+        speakingSentence = systemSentences.first?.sentence
         hasStartedSpeech = true
         preparationTimeout?.cancel()
         preparationTimeout = nil
@@ -342,6 +380,8 @@ final class SpeechPlayer: NSObject, ObservableObject {
 
     private func didEnd(id: ObjectIdentifier, successfully: Bool) {
         guard activeUtteranceID == id else { return }
+        speakingSentence = nil
+        systemSentences = []
         let finished = successfully && hasStartedSpeech ? onPlaybackFinished : nil
         onPlaybackFinished = nil
         activeUtteranceID = nil
@@ -363,6 +403,17 @@ final class SpeechPlayer: NSObject, ObservableObject {
 }
 
 extension SpeechPlayer: AVSpeechSynthesizerDelegate {
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
+                                       willSpeakRangeOfSpeechString range: NSRange, utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
+        Task { @MainActor [weak self] in
+            guard let self, self.activeUtteranceID == id,
+                  let current = self.systemSentences.last(where: { $0.offset <= range.location }),
+                  self.speakingSentence != current.sentence else { return }
+            self.speakingSentence = current.sentence
+        }
+    }
+
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
         let id = ObjectIdentifier(utterance)
         Task { @MainActor [weak self] in self?.didStart(id: id) }

@@ -38,16 +38,48 @@ struct RoundTool: View {
     }
 }
 
+actor ThumbnailCache {
+    static let shared = ThumbnailCache()
+    private let cache = NSCache<NSString, UIImage>()
+
+    init() { cache.totalCostLimit = 16 * 1024 * 1024 }
+
+    func image(at url: URL, pixels: Int) -> UIImage? {
+        let key = "\(pixels)|\(url.path)" as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        guard !Task.isCancelled,
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: pixels
+              ] as CFDictionary) else { return nil }
+        let image = UIImage(cgImage: cg)
+        cache.setObject(image, forKey: key, cost: cg.bytesPerRow * cg.height)
+        return image
+    }
+}
+
 struct PageThumbnail: View {
     let url: URL
+    var points: CGFloat = 300
+    @Environment(\.displayScale) private var scale
+    @State private var loaded: (URL, UIImage)?
+
     var body: some View {
+        let pixels = Int((points * scale).rounded(.up))
         Group {
-            if let image = UIImage(contentsOfFile: url.path) {
+            if let (source, image) = loaded, source == url {
                 Image(uiImage: image).resizable().scaledToFit()
             } else {
                 Image(systemName: "doc.richtext").resizable().scaledToFit().padding(30)
                     .foregroundStyle(.secondary)
             }
+        }.task(id: "\(pixels)|\(url.path)") {
+            let image = await ThumbnailCache.shared.image(at: url, pixels: pixels)
+            guard !Task.isCancelled else { return }
+            loaded = image.map { (url, $0) }
         }
     }
 }

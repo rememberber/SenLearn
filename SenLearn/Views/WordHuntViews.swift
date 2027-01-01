@@ -89,6 +89,7 @@ struct WordHuntPanel: View {
     }
     private var startButton: some View {
         Button("玩一小关", systemImage: "sparkles", action: onStart)
+            .lineLimit(1).minimumScaleFactor(0.85).layoutPriority(1)
             .buttonStyle(SoftButtonStyle(theme: theme, prominent: true))
             .disabled(availableCount == 0).accessibilityIdentifier("hunt.start")
     }

@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import VisionKit
 import UniformTypeIdentifiers
 
 struct ContentView: View {
@@ -20,8 +21,7 @@ struct ContentView: View {
     @State private var importStage = "正在准备书页…"
     @State private var cancellingImport = false
     @State private var issue: String?
-    private let importer = MaterialImporter()
-    enum Sheet: String, Identifiable { case settings, sources, camera; var id: String { rawValue } }
+    enum Sheet: String, Identifiable { case settings, sources, camera, forest, backup; var id: String { rawValue } }
 
     var body: some View {
         ZStack {
@@ -36,6 +36,8 @@ struct ContentView: View {
                             onOpen: openBook,
                             onAdd: { appendDestination = nil; sheet = .sources },
                             onSample: importSample,
+                            onForest: { sheet = .forest },
+                            onBackup: { sheet = .backup },
                             onSettings: { sheet = .settings })
             }
             if importing {
@@ -67,13 +69,21 @@ struct ContentView: View {
         }
         .sheet(item: $sheet) { presented in
             switch presented {
+            case .forest: ForestView(library: library, speech: speech, theme: appearance.theme)
+            case .backup: BackupView(library: library, theme: appearance.theme)
             case .settings: SettingsView(appearance: appearance, speech: speech)
             case .sources: sourceSheet
             case .camera:
-                DocumentCamera(onComplete: { data in
+                DocumentCamera(onComplete: { scan in
                     sheet = nil
-                    startImport {
-                        try await importer.importPhotos(data, title: "我的拍照书") { @Sendable completed, total in
+                    startImport { importer in
+                        try await importer.importSelectedPhotos(count: scan.pageCount, title: "我的拍照书", load: { index in
+                            let image = await MainActor.run { scan.imageOfPage(at: index) }
+                            guard let bytes = autoreleasepool(invoking: { image.jpegData(compressionQuality: 0.9) }) else {
+                                throw MaterialImporter.ImportError.encodingFailed
+                            }
+                            return bytes
+                        }) { @Sendable completed, total in
                             await updateProgress(completed, total)
                         }
                     }
@@ -84,7 +94,7 @@ struct ContentView: View {
         .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.pdf, .image]) { result in
             switch result {
             case .success(let url):
-                startImport {
+                startImport { importer in
                     try await importer.importFile(at: url) { @Sendable completed, total in
                         await updateProgress(completed, total)
                     }
@@ -96,24 +106,13 @@ struct ContentView: View {
                       selectionBehavior: .ordered, matching: .images)
         .onChange(of: selectedPhotos) { _, photos in
             guard !photos.isEmpty else { return }
-            startImport {
-                var data: [Data] = []
-                var totalBytes = 0
-                importStage = "正在读取照片…"
-                importProgress = (0, photos.count)
-                for photo in photos {
-                    try Task.checkCancellation()
-                    guard let bytes = try await photo.loadTransferable(type: Data.self) else {
+            startImport { importer in
+                try await importer.importSelectedPhotos(count: photos.count, title: "我的照片书", load: { index in
+                    guard let bytes = try await photos[index].loadTransferable(type: Data.self) else {
                         throw CocoaError(.fileReadCorruptFile)
                     }
-                    guard bytes.count <= MaterialImporter.maximumFileBytes - totalBytes else {
-                        throw MaterialImporter.ImportError.fileTooLarge
-                    }
-                    totalBytes += bytes.count
-                    data.append(bytes)
-                    importProgress = (data.count, photos.count)
-                }
-                return try await importer.importPhotos(data, title: "我的照片书") { @Sendable completed, total in
+                    return bytes
+                }) { @Sendable completed, total in
                     await updateProgress(completed, total)
                 }
             }
@@ -170,7 +169,7 @@ struct ContentView: View {
 
     private func importSample() {
         appendDestination = nil
-        startImport {
+        startImport { importer in
             let url = try SampleMaterial.makePDF()
             defer { try? FileManager.default.removeItem(at: url) }
             var result = try await importer.importFile(at: url) { @Sendable completed, total in
@@ -187,7 +186,7 @@ struct ContentView: View {
         importProgress = (completed, total)
     }
 
-    private func startImport(_ operation: @escaping () async throws -> ImportedMaterial) {
+    private func startImport(_ operation: @escaping (MaterialImporter) async throws -> ImportedMaterial) {
         guard !importing, library.isAvailable else { return }
         speech.stop(); importing = true; cancellingImport = false
         importProgress = nil; importStage = "正在准备书页…"
@@ -195,7 +194,10 @@ struct ContentView: View {
         importTask = Task { @MainActor in
             defer { importing = false; cancellingImport = false; importTask = nil; importProgress = nil }
             do {
-                let material = try await operation()
+                let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(at: directory) }
+                let material = try await operation(MaterialImporter(stagingDirectory: directory))
                 try Task.checkCancellation()
                 let id = try library.importMaterial(material, appendingTo: destination)
                 openBook(id)

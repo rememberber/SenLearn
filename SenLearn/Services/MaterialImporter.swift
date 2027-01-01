@@ -6,6 +6,18 @@ import UniformTypeIdentifiers
 
 /// Decodes one page at a time so large camera images do not stay in memory together.
 actor MaterialImporter {
+    private let stagingDirectory: URL?
+
+    init(stagingDirectory: URL? = nil) { self.stagingDirectory = stagingDirectory }
+
+    // Keep only the dimensions and a temporary file reference for UI imports.
+    private func stage(_ page: ImportedPage) throws -> ImportedPage {
+        guard let stagingDirectory else { return page }
+        let url = stagingDirectory.appendingPathComponent(UUID().uuidString + ".jpg")
+        try page.imageData.write(to: url)
+        return ImportedPage(imageData: Data(), stagedImage: url, pixelWidth: page.pixelWidth, pixelHeight: page.pixelHeight)
+    }
+
     typealias ProgressHandler = @Sendable (Int, Int) async -> Void
 
     static let maximumFileBytes = 100 * 1_024 * 1_024
@@ -68,13 +80,25 @@ actor MaterialImporter {
             guard item.count <= Self.maximumFileBytes - totalBytes else { throw ImportError.fileTooLarge }
             totalBytes += item.count
         }
+        return try await importSelectedPhotos(count: data.count, title: title, load: { data[$0] }, onProgress: onProgress)
+    }
+
+    func importSelectedPhotos(count: Int, title: String, load: @Sendable (Int) async throws -> Data,
+                              onProgress: ProgressHandler) async throws -> ImportedMaterial {
+        guard count > 0 else { throw ImportError.noPhotos }
+        guard count <= Self.maximumPhotos else { throw ImportError.tooManyPhotos }
         var pages: [ImportedPage] = []
-        await onProgress(0, data.count)
-        for (index, item) in data.enumerated() {
+        var bytes = 0
+        await onProgress(0, count)
+        for index in 0..<count {
             try Task.checkCancellation()
-            let page = try autoreleasepool { try makeImagePage(data: item, number: index + 1) }
-            pages.append(page)
-            await onProgress(pages.count, data.count)
+            let data = try await load(index)
+            try Task.checkCancellation()
+            guard data.count <= Self.maximumFileBytes - bytes else { throw ImportError.fileTooLarge }
+            bytes += data.count
+            let page = try autoreleasepool { try makeImagePage(data: data, number: index + 1) }
+            pages.append(try stage(page))
+            await onProgress(index + 1, count)
             try Task.checkCancellation()
         }
         return ImportedMaterial(title: title.isEmpty ? "新阅读材料" : title, pages: pages)
@@ -163,11 +187,17 @@ actor MaterialImporter {
                 }
                 return try encodedPage(image)
             }
-            pages.append(page)
+            pages.append(try stage(page))
             await onProgress(pages.count, document.pageCount)
             try Task.checkCancellation()
         }
-        return ImportedMaterial(title: title.isEmpty ? "新阅读材料" : title, pages: pages, originalData: data, originalExtension: "pdf")
+        var result = ImportedMaterial(title: title.isEmpty ? "新阅读材料" : title, pages: pages, originalExtension: "pdf")
+        if let stagingDirectory {
+            let url = stagingDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+            try data.write(to: url)
+            result.stagedOriginal = url
+        } else { result.originalData = data }
+        return result
     }
 
     private func renderer(size: CGSize) -> UIGraphicsImageRenderer {

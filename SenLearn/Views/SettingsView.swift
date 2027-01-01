@@ -10,7 +10,14 @@ struct SettingsView: View {
     private var theme: AppTheme { appearance.theme }
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            HStack {
+                Text("设置").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("完成") { dismiss() }.fontWeight(.semibold)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .padding(.horizontal, 10).background(theme.softAccent, in: Capsule())
+            }.padding(.horizontal, 22).padding(.vertical, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 30) {
                     introduction
@@ -23,20 +30,9 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity)
             }
             .accessibilityIdentifier("settings.scroll")
-            .background(theme.background)
-            .foregroundStyle(theme.ink)
-            .navigationTitle("设置")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(theme.background, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                        .fontWeight(.semibold)
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-            }
         }
+        .background(theme.background)
+        .foregroundStyle(theme.ink)
         .sheet(isPresented: $showingLicenses) { SpeechLicensesView() }
         .tint(theme.accent)
         .preferredColorScheme(theme == .night ? .dark : .light)
@@ -127,7 +123,7 @@ struct SettingsView: View {
                 }
                 Divider().overlay(theme.ink.opacity(0.06))
                 Toggle(isOn: $appearance.parentPanel) {
-                    preferenceLabel("家长辅助面板", detail: "阅读时显示页目录和文字检查工具。")
+                    preferenceLabel("家长辅助面板", detail: "宽屏阅读时显示页目录。窄屏可从家长辅助打开目录。")
                 }
                 .accessibilityIdentifier("settings.parentPanel")
                 Divider().overlay(theme.ink.opacity(0.06))

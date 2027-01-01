@@ -72,6 +72,7 @@ struct Book: Identifiable, Codable, Equatable, Sendable {
 
 struct ImportedPage: Sendable {
     var imageData: Data
+    var stagedImage: URL? = nil
     var pixelWidth: Int
     var pixelHeight: Int
 }
@@ -80,5 +81,6 @@ struct ImportedMaterial: Sendable {
     var title: String
     var pages: [ImportedPage]
     var originalData: Data? = nil
+    var stagedOriginal: URL? = nil
     var originalExtension: String? = nil
 }
